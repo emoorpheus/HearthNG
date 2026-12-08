@@ -66,11 +66,19 @@ WATCH_PID="${WATCH_PID:-/tmp/launcher-takeover-watch.pid}"
 VERIFY_PID="${VERIFY_PID:-/tmp/launcher-takeover-verify.pid}"
 DEBOUNCE_S="${DEBOUNCE_S:-1}"
 FRONT_URI=luna://com.webos.applicationManager/getForegroundAppInfo
+RUNNING_URI=luna://com.webos.applicationManager/running
+POWER_URI=luna://com.webos.service.tvpower/power/getPowerState
 ALIVE="${ALIVE_FILE:-/tmp/launcher-alive}"             # Hearth touches this whenever it is on screen (as under the release helper)
 MARK="${MARK_FILE:-/tmp/launcher-takeover-mark}"       # touched when Hearth is asked for: it must touch ALIVE after that
+OPENING_FLAG="${OPENING_FLAG:-/tmp/launcher-opening}"  # touched by the launcher while opening an app
+OPENING_WINDOW="${OPENING_WINDOW:-45}"
+EMPTY_DELAY_S="${EMPTY_DELAY_S:-2}"
+RETRY_HOME_S="${RETRY_HOME_S:-5}"
+CHECK_EVERY="${CHECK_EVERY:-15}"
 KEEP_LOG="${KEEP_LOG:-/media/developer/launcher-takeover-last.log}"   # a copy of the log that survives a restart
 LG_HOME=com.webos.app.home
 NUDGE_ID=com.hearthng.launcher.rescan    # not an app: blocking it blocks nothing
+LIST_BACKUP="${LIST_BACKUP:-$DIR/blocklist-original}"   # the list as it was before the first nudge (p52b-1)
 
 log () { echo "$(date '+%H:%M:%S') takeover: $*" >> "$LOG"; }
 # >>> fdclean (the same lines in every helper; checked by scripts/test-fdclean.sh) >>>
@@ -114,12 +122,39 @@ wait_for () {   # wait_for web|native [seconds]
     done
 }
 
+# The list as it was before the first nudge, kept once: $1 = configd, $2 = the list.
+backup_list () {
+    [ -f "$LIST_BACKUP" ] && return 0
+    printf 'source=%s\nlist=%s\nsaved=%s\n' "$1" "$2" "$(date '+%Y-%m-%d %H:%M:%S')" > "$LIST_BACKUP" 2>/dev/null &&
+        log "kept the original blocked-app list ($1) in $LIST_BACKUP"
+    return 0
+}
+
+# Taking the takeover off: if our nudge left its fake id in configd's list, write the original back.
+list_restore () {
+    [ -f "$LIST_BACKUP" ] || return 0
+    src=$(sed -n 's/^source=//p' "$LIST_BACKUP" | head -1)
+    orig=$(sed -n 's/^list=//p' "$LIST_BACKUP" | head -1)
+    [ -n "$orig" ] || return 0
+    raw=$(lsend luna://com.webos.service.config/getConfigs '{"configNames":["profile.blockedAppList"]}' | tr -d '\n')
+    cur=$(echo "$raw" | sed -n 's/.*"profile\.blockedAppList": *\(\[[^]]*\]\).*/\1/p')
+    if echo "$cur" | grep -q "\"$NUDGE_ID\""; then
+        lsend luna://com.webos.service.config/setConfigs "{\"configs\":{\"profile.blockedAppList\":$orig}}" |
+            grep -q '"returnValue": *true' && log "restore: the original blocked-app list ($src) was written back" ||
+            log "restore: writing the original blocked-app list back failed"
+    else
+        log "restore: configd's blocked-app list has no HearthNG entry: left as it is ($src)"
+    fi
+    return 0
+}
+
 # sam reads an appinfo.json only when it scans. Where configd has LG's blocked-app list, adding an id no app has and
 # putting the list back as it was makes sam scan again, without restarting it (Glasshouse: samrescan.js, 50-tvweb.sh).
 sam_nudge () {
     raw=$(lsend luna://com.webos.service.config/getConfigs '{"configNames":["profile.blockedAppList"]}' | tr -d '\n')
     list=$(echo "$raw" | sed -n 's/.*"profile\.blockedAppList": *\(\[[^]]*\]\).*/\1/p')
     [ -n "$list" ] || { log "configd said: $(echo "$raw" | tr -s ' ' | cut -c1-240)"; return 1; }
+    backup_list configd "$list"
     lg=$(echo "$list" | sed "s/\"$NUDGE_ID\"//g; s/, *,/,/g; s/\[ *,/[/; s/, *\]/]/")
     inner=$(echo "$lg" | sed 's/^\[ *//; s/ *\]$//')
     if [ -z "$inner" ]; then nudged="[\"$NUDGE_ID\"]"; else nudged="[$inner,\"$NUDGE_ID\"]"; fi
@@ -383,6 +418,7 @@ take_inner () {
         [ -n "$pids" ] && $KILL $pids 2>/dev/null
         log "Hearth is in LG Home's place (stopped LG Home: ${pids:-it was not running})"
         start_watcher
+        recover_front
         echo applied
         return 0
     fi
@@ -441,6 +477,73 @@ is_home_report () {
     return 1
 }
 
+is_empty_report () {
+    case "$1" in
+        *'"appId":""'*|*'"appId": ""'*) return 0 ;;
+    esac
+    return 1
+}
+
+# Screen Saver is an active on-state (not standby); no state answer counts as active.
+tv_active () {
+    _ps=$(lsend "$POWER_URI" '{}')
+    case "$_ps" in
+        *'"processing"'*) return 1 ;;
+        *'"state":"Active"'*|*'"state": "Active"'*|*'"state":"Screen Saver"'*|*'"state": "Screen Saver"'*) return 0 ;;
+        *'"state"'*) return 1 ;;
+    esac
+    return 0
+}
+
+app_opening () {
+    [ -f "$OPENING_FLAG" ] || return 1
+    _ao_now=$(cut -d. -f1 "$UPTIME_FILE" 2>/dev/null)
+    read -r _ao_t 2>/dev/null < "$OPENING_FLAG" || return 1
+    _ao_ts=${_ao_t%%:*}
+    case "$_ao_ts" in ''|*[!0-9]*) return 1 ;; esac
+    _ao_age=$(( ${_ao_now:-0} - _ao_ts ))
+    if [ "$_ao_age" -ge 0 ] && [ "$_ao_age" -le "$OPENING_WINDOW" ]; then
+        _ao_app=${_ao_t#*:}
+        if [ "$_ao_age" -gt 4 ] && [ -n "$_ao_app" ] && [ "$_ao_app" != "$_ao_t" ]; then
+            _rn=$(lsend "$RUNNING_URI" '{}' | tr -d '\n')
+            case "$_rn" in
+                *'"running"'*)
+                    case "$_rn" in
+                        *"\"id\":\"$_ao_app\""*|*"\"id\": \"$_ao_app\""*) ;;
+                        *) rm -f "$OPENING_FLAG" 2>/dev/null; return 1 ;;
+                    esac
+                    ;;
+            esac
+        fi
+        return 0
+    fi
+    rm -f "$OPENING_FLAG" 2>/dev/null
+    return 1
+}
+
+# If the black shim or an empty screen was left in front (e.g. boot/last_input_handler before or during reread), wake HearthNG.
+recover_front () {
+    _cur=$(lsend "$FRONT_URI" '{}' | tr -d '\n')
+    case "$_cur" in
+        *'"appId"'*) ;;
+        *) return 0 ;;
+    esac
+    if is_home_report "$_cur"; then
+        _why=stand-in
+    elif is_empty_report "$_cur"; then
+        app_opening && return 0
+        tv_active || return 0
+        _why=empty
+    else
+        return 0
+    fi
+    [ -f "$LAUNCHER/appinfo.json" ] || return 0
+    touch "$MARK"
+    open_hearth >/dev/null
+    log "recovered foreground ($_why): asked for Hearth"
+    if [ -z "$DRY_RUN" ]; then ( { fdclean; exec nohup sh "$0" verify; } >/dev/null 2>&1 </dev/null & ); fi
+}
+
 # One report from the TV about the app in front. The launch comes first, so the hand-over is as quick as it can be.
 home_seen=0
 last_open=0
@@ -449,16 +552,36 @@ watch_report () {
         *'"appId"'*) ;;
         *) return ;;                                   # not a report about the app in front
     esac
-    if ! is_home_report "$1"; then home_seen=0; return; fi
+    if is_home_report "$1"; then
+        kind=home
+    elif is_empty_report "$1"; then
+        app_opening && { home_seen=0; return; }
+        kind=empty
+    else
+        home_seen=0
+        return
+    fi
     now="${FAKE_NOW:-$(date +%s)}"
-    # a repeat report while it is still in front: not again at once
-    if [ "$home_seen" = 1 ] && [ $((now - last_open)) -lt "$DEBOUNCE_S" ]; then return; fi
+    # a repeat report while it is still in front: not again at once, but retry if stuck past RETRY_HOME_S
+    if [ "$home_seen" = 1 ] && [ $((now - last_open)) -lt "$RETRY_HOME_S" ]; then return; fi
+    if [ "$kind" = empty ]; then
+        [ "${EMPTY_DELAY_S:-0}" -gt 0 ] 2>/dev/null && $NAP "$EMPTY_DELAY_S"
+        recheck=$(lsend "$FRONT_URI" '{}' | tr -d '\n')
+        case "$recheck" in
+            *'"appId"'*) is_home_report "$recheck" || is_empty_report "$recheck" || { home_seen=0; return; } ;;
+        esac
+        app_opening && { home_seen=0; return; }
+        tv_active || { home_seen=0; return; }
+    fi
     home_seen=1
     [ -f "$LAUNCHER/appinfo.json" ] || { log "watch: Hearth is not installed: switching the takeover off"; ( sh "$0" off >/dev/null 2>&1 & ); return; }
     touch "$MARK"
     open_hearth >/dev/null
     last_open="$now"
-    if is_mounted; then
+    if [ "$kind" = empty ]; then
+        log "watch: foreground is empty: asked for Hearth"
+        if is_mounted && [ -z "$DRY_RUN" ]; then ( { fdclean; exec nohup sh "$0" verify; } >/dev/null 2>&1 </dev/null & ); fi
+    elif is_mounted; then
         log "watch: the stand-in is in front: asked for Hearth"
         # (only where the stand-in is in place: before that this is the helper's job, and LG Home in front is no failure)
         if [ -z "$DRY_RUN" ]; then ( { fdclean; exec nohup sh "$0" verify; } >/dev/null 2>&1 </dev/null & ); fi
@@ -467,11 +590,47 @@ watch_report () {
     fi
 }
 
+# Periodic check for a silent subscription or missed boot transition leaving shim/empty stuck on screen.
+check_loop () {
+    _wp="$1"; _misses=0
+    while kill -0 "$_wp" 2>/dev/null && [ -f "$FLAG" ]; do
+        $NAP "$CHECK_EVERY"
+        [ -f "$FLAG" ] || break
+        _fg=$(lsend "$FRONT_URI" '{}' | tr -d '\n')
+        case "$_fg" in
+            *'"appId"'*)
+                if is_home_report "$_fg" || { is_empty_report "$_fg" && ! app_opening && tv_active; }; then
+                    _misses=$((_misses + 1))
+                    if [ "$_misses" -ge 2 ]; then
+                        if is_home_report "$_fg"; then _what=stand-in; else _what=empty; fi
+                        log "watch: stuck on $_what: asking for Hearth"
+                        [ -f "$LAUNCHER/appinfo.json" ] && {
+                            touch "$MARK"
+                            open_hearth >/dev/null
+                            is_mounted && ( { fdclean; exec nohup sh "$0" verify; } >/dev/null 2>&1 </dev/null & )
+                        }
+                        pkill -P "$_wp" -f 'getForegroundAppInfo' 2>/dev/null
+                        _misses=0
+                    fi
+                else
+                    _misses=0
+                fi
+                ;;
+            *) _misses=0 ;;
+        esac
+    done
+}
+
 cmd_watch () {
     if alive "$WATCH_PID" && [ "$other" != "$$" ]; then exit 0; fi
     echo "$$" > "$WATCH_PID"
-    trap 'pkill -P $$ 2>/dev/null; rm -f "$WATCH_PID"; exit 0' TERM INT
+    CHECK_PID=""
+    trap '[ -n "$CHECK_PID" ] && kill "$CHECK_PID" 2>/dev/null; pkill -P $$ 2>/dev/null; rm -f "$WATCH_PID"; exit 0' TERM INT
     log "watcher started (pid $$, $(fdnote))"
+    if [ -z "$DRY_RUN" ]; then
+        check_loop "$$" </dev/null >/dev/null 2>&1 &
+        CHECK_PID=$!
+    fi
     quick=0
     while [ -f "$FLAG" ]; do
         started=$(date +%s)
@@ -487,6 +646,7 @@ cmd_watch () {
         fi
         sleep 1
     done
+    [ -n "$CHECK_PID" ] && kill "$CHECK_PID" 2>/dev/null
     log "watcher stopped"
     rm -f "$WATCH_PID"
 }
@@ -560,6 +720,7 @@ cmd_off () {
         $NAP 5
         if is_mounted; then put_back; fi
     fi
+    list_restore
     echo removed
 }
 
@@ -610,9 +771,9 @@ cmd_apply () {
     [ -f "$FLAG" ] || { echo off; return 0; }
     # at once, whatever else is decided below: from now on Home opens Hearth (with a flash of LG Home until the stand-in is in place)
     start_watcher
-    if [ -L "$LINK" ] && [ "$(cat "$METHOD" 2>/dev/null)" = restart ] && ! is_mounted; then
+    if [ -L "$LINK" ] && ! is_mounted; then
         up=$(cut -d. -f1 "$UPTIME_FILE" 2>/dev/null)
-        # the start-up hook is about to do it; restarting sam this early in a start would be asking for trouble
+        # the start-up hook is about to put the stand-in in place; leave $LOCK and any sam rescan to it early in a boot
         if [ "${up:-999}" -lt 120 ]; then echo busy; return 0; fi
     fi
     take

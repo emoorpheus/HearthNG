@@ -1,5 +1,15 @@
 # Changelog
 
+## HearthNG 1.0.5 (based on Hearth 2.2.0)
+
+Selected improvements ported from Hearth 2.3.0, hardened SAM takeover, Settings UI polish, Restart TV action, and package/tooling cleanup.
+
+- **Widget Enhancements (from Hearth 2.3.0):** Added 7 date formats (`dateformat.ts`), language-neutral thermometer icons (`RangeGlyph`) for today's weather high/low, per-line font/size/weight settings for Date and Weather (`dateFont`, `dateSize`, `dateWeight`, `weatherFont`, `weatherSize`, `weatherWeight`), and font-aware thickness filtering (`fontWeights`/`nearestWeight`).
+- **Wallpaper Opacity & Relaunch Burst Fix (from Hearth 2.3.0):** Applied `Wallpaper: opacity` veil to single built-in photos (`backgrounds.ts`) and restricted in-front highlight reset to genuine Home key presses so system relaunch bursts no longer jump focus back to the first tile.
+- **SAM Takeover v13 (`takeover.sh`):** Added foreground recovery (`recover_front`), empty-foreground + `app_opening` / `tv_active` guards, `profile.blockedAppList` backup & restore (`backup_list`/`list_restore`), and a lighter `check_loop` (15 s interval with explicit `CHECK_PID` cleanup on exit).
+- **Settings & System Polish:** Added *Restart the TV* action (`restartTv`), full-width Settings tab bar with partial edge peeks (`tabbar.ts`), and `reboot`/`cold` power-on reasons (`poweroncmd.ts`).
+- **Build & Tooling Cleanup:** Removed 11 unused legacy `nature-*.jpg` wallpapers (−2.64 MB IPK size), fixed `probemore.ts` URLs to point to `emoorpheus/HearthNG`, and added `typescript5` devDependency so `npm test` / `lang-scan.mjs` runs cleanly without external workarounds.
+
 ## HearthNG 1.0.4 (based on Hearth 2.2.0)
 
 Fixes for the self-updater, clock widget centering, Settings Essentials tab, complete Russian localization, and input-hook process re-injection reliability.

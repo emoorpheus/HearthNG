@@ -2,16 +2,25 @@
   "format": 1,
   "versions": [
     {
+      "version": "1.0.5",
+      "date": "2026-12-08",
+      "summary": [
+        "Port key Hearth 2.3.0 improvements: date formats, thermometer icons for weather high/low, per-line date/weather font, size and weight, built-in wallpaper opacity, and relaunch-burst focus fix.",
+        "Harden SAM takeover (v13): foreground recovery, empty-screen guard, blockedAppList backup/restore, and lighter watchdog polling.",
+        "Add Restart TV action, full-width Settings tab bar with edge peeks, drop unused legacy nature wallpapers (-2.6 MB), and fix local lang-scan/probemore."
+      ],
+      "ipkUrl": "https://github.com/emoorpheus/HearthNG/releases/download/v1.0.5/com.hearthng.launcher_1.0.5_all.ipk",
+      "sha256": "8c06c18b9843292119f8ac6fb41a957bcd5f7340a75ef3d224fbd993dc1de512",
+      "size": 19539044
+    },
+    {
       "version": "1.0.4",
       "date": "2026-11-27",
       "summary": [
         "Complete Russian translation for all Hearth 2.2.0 menus, help texts, update prompts, and remote actions.",
         "Fix self-updater to track emoorpheus/HearthNG releases instead of upstream tld.my.customlauncher.",
         "Harden bundled key hook (homehook.sh) to check live /proc maps so restarted input daemons are re-hooked."
-      ],
-      "ipkUrl": "https://github.com/emoorpheus/HearthNG/releases/download/v1.0.4/com.hearthng.launcher_1.0.4_all.ipk",
-      "sha256": "9ea435a8409d26110c460833e037cac0623e8ebce79f59b0a62a8af4631436e3",
-      "size": 22176116
+      ]
     },
     {
       "version": "1.0.3",

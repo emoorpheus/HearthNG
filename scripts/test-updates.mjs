@@ -15,8 +15,8 @@ eq(c.compareVersions('2.0.3-beta', '2.0.2'), 0, 'a suffix is not a version');
 
 const good = readFileSync(new URL('../repo/updates.json', import.meta.url), 'utf8');
 const list = c.parseUpdates(good);
-eq(list && list.map((e) => e.version), ['1.0.4', '1.0.3', '1.0.2', '1.0.1', '1.0.0'], 'repo/updates.json reads: five HearthNG versions');
-eq(list && list.map((e) => e.ipkUrl !== '' && e.sha256.length === 64 && e.size > 0), [true, false, false, false, false], '1.0.4 carries install facts; older ones do not');
+eq(list && list.map((e) => e.version), ['1.0.5', '1.0.4', '1.0.3', '1.0.2', '1.0.1', '1.0.0'], 'repo/updates.json reads: six HearthNG versions');
+eq(list && list.map((e) => e.ipkUrl !== '' && e.sha256.length === 64 && e.size > 0), [true, false, false, false, false, false], '1.0.5 carries install facts; older ones do not');
 eq(list && list.filter((e) => e.ipkUrl).every((e) => e.ipkUrl.indexOf('/v' + e.version + '/') > 0 && e.ipkUrl.indexOf('_' + e.version + '_all.ipk') > 0), true, 'every address names its own version');
 eq(list && list.every((e) => e.summary.length > 0 && e.summary.every((l) => l.length <= 160)), true, 'every entry has a short summary');
 
@@ -46,7 +46,7 @@ eq([mixed[4].summary.length, mixed[4].summary[0].length, mixed[4].summary[1]], [
 const shuffled = [{version: '1.0.1'}, {version: '1.0.3'}, {version: '1.0.2'}].map((e) => ({...e, date: '', summary: [], ipkUrl: '', sha256: '', size: 0}));
 eq(c.newerThan('1.0.1', shuffled).map((e) => e.version), ['1.0.3', '1.0.2'], 'newer versions only, newest first');
 eq(c.newerThan('1.0.3', shuffled), [], 'nothing newer: empty list');
-eq(c.newerThan('1.0.0', list).map((e) => e.version), ['1.0.4', '1.0.3', '1.0.2', '1.0.1'], 'from 1.0.0 the list shows 1.0.4, 1.0.3, 1.0.2 and 1.0.1');
+eq(c.newerThan('1.0.0', list).map((e) => e.version), ['1.0.5', '1.0.4', '1.0.3', '1.0.2', '1.0.1'], 'from 1.0.0 the list shows 1.0.5, 1.0.4, 1.0.3, 1.0.2 and 1.0.1');
 
 // the address passes the shell-fetch safety pattern of weathernet.ts (used on rooted TVs)
 const SAFE_URL = /^https:\/\/[A-Za-z0-9._\/?=&,%-]+$/;

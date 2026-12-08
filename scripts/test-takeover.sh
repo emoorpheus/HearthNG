@@ -213,6 +213,10 @@ check "and Hearth is then told it is off" "$(run apply | tail -n 1)" "off"
 reset; touch "$T/no_list"; : > "$D/enabled"; echo restart > "$D/method"; ln -sf "$D/takeover.sh" "$T/init.d/47-launcher-takeover"; echo 40 > "$T/uptime"
 check "apply in the first two minutes of a start: busy, nothing restarted" "$(run apply | tail -n 1; [ -f "$T/restarts" ] && echo restarted || echo no)" "busy
 no"
+reset; touch "$T/obey_block"; : > "$D/enabled"; ln -sf "$D/takeover.sh" "$T/init.d/47-launcher-takeover"; echo 25 > "$T/uptime"
+check "apply in the first two minutes without restart method: leaves take to boot hook (busy), starts watcher" "$(run apply | tail -n 1; grep -c 'starting the watcher' "$T/log"; mounted)" "busy
+1
+no"
 echo 500 > "$T/uptime"; : > "$D/allow-restart"
 printf '%s\n' '{"returnValue": true, "appId": "x.y"}' > "$T/front"
 check "apply later: puts it in place" "$(run apply | tail -n 1; mounted)" "applied
@@ -360,6 +364,93 @@ reset; touch "$T/obey_nudge"; : > "$D/enabled"; mv "$L/appinfo.json" "$L/x"
 run boot >/dev/null
 check "boot: Hearth uninstalled: LG Home is left alone" "$(mounted)" "no"
 mv "$L/x" "$L/appinfo.json"
+
+# ---- boot black-screen recovery: empty foreground, stuck repeat home, opening guard, standby, and post-takeover recovery ----
+reset; touch "$T/obey_nudge"; : > "$D/enabled"
+printf '%s\n' '{"returnValue":true,"appId":""}' > "$T/front"
+T="$T" DIR="$D" APP_DIR="$APP" LAUNCHER="$L" LINK="$T/init.d/47-launcher-takeover" LOG="$T/log" LOCK="$T/lock" \
+GUARD_PID="$T/guard.pid" PROC="$T/proc" MOUNTS="$T/mounts" LUNA_SEND="$T/luna" MOUNT_CMD="$T/mount" UMOUNT_CMD="$T/umount" \
+WATCH_PID="$T/watch.pid" VERIFY_PID="$T/verify.pid" ALIVE_FILE="$T/alive" MARK_FILE="$T/mark" KEEP_LOG="$T/keep.log" \
+KILL_CMD="$T/kill" KILL_LOG="$T/kills" BLOCK_SCHEMA="$T/schema" SYSTEMCTL="$T/systemctl" KILLALL="$T/killall" UPTIME_FILE="$T/uptime" \
+OPENING_FLAG="$T/opening" NAP=true EMPTY_DELAY_S=0 WAIT_SAM=3 DRY_RUN=1 sh "$D/takeover.sh" on >/dev/null
+check "on/take: recovers immediately if shim or empty screen is left in front" "$(grep -c 'launch .*com.hearthng.launcher' "$T/luna.log" | awk '{print ($1>=1)?"yes":"no"}')" "yes"
+
+reset; touch "$T/obey_nudge"; run on >/dev/null; : > "$T/luna.log"
+printf '%s\n' '{"returnValue":true,"appId":""}' > "$T/front"
+T="$T" DIR="$D" APP_DIR="$APP" LAUNCHER="$L" LINK="$T/init.d/47-launcher-takeover" LOG="$T/log" LOCK="$T/lock" \
+GUARD_PID="$T/guard.pid" PROC="$T/proc" MOUNTS="$T/mounts" LUNA_SEND="$T/luna" MOUNT_CMD="$T/mount" UMOUNT_CMD="$T/umount" \
+WATCH_PID="$T/watch.pid" VERIFY_PID="$T/verify.pid" ALIVE_FILE="$T/alive" MARK_FILE="$T/mark" KEEP_LOG="$T/keep.log" \
+KILL_CMD="$T/kill" KILL_LOG="$T/kills" BLOCK_SCHEMA="$T/schema" SYSTEMCTL="$T/systemctl" KILLALL="$T/killall" UPTIME_FILE="$T/uptime" \
+OPENING_FLAG="$T/opening" FAKE_NOW=100 NAP=true EMPTY_DELAY_S=0 WAIT_SAM=3 DRY_RUN=1 sh "$D/takeover.sh" watch >/dev/null 2>&1
+check "watch: empty foreground opens Hearth when active and not opening an app" "$(grep -c 'launch .*com.hearthng.launcher' "$T/luna.log")" "1"
+
+# ignored while another app is opening (/tmp/launcher-opening within 45 s)
+: > "$T/luna.log"; echo "4990:com.webos.app.hdmi3" > "$T/opening"
+T="$T" DIR="$D" APP_DIR="$APP" LAUNCHER="$L" LINK="$T/init.d/47-launcher-takeover" LOG="$T/log" LOCK="$T/lock" \
+GUARD_PID="$T/guard.pid" PROC="$T/proc" MOUNTS="$T/mounts" LUNA_SEND="$T/luna" MOUNT_CMD="$T/mount" UMOUNT_CMD="$T/umount" \
+WATCH_PID="$T/watch.pid" VERIFY_PID="$T/verify.pid" ALIVE_FILE="$T/alive" MARK_FILE="$T/mark" KEEP_LOG="$T/keep.log" \
+KILL_CMD="$T/kill" KILL_LOG="$T/kills" BLOCK_SCHEMA="$T/schema" SYSTEMCTL="$T/systemctl" KILLALL="$T/killall" UPTIME_FILE="$T/uptime" \
+OPENING_FLAG="$T/opening" FAKE_NOW=100 NAP=true EMPTY_DELAY_S=0 WAIT_SAM=3 DRY_RUN=1 sh "$D/takeover.sh" watch >/dev/null 2>&1
+check "watch: empty foreground ignored while an app is actively opening" "$(grep -c 'launch .*com.hearthng.launcher' "$T/luna.log")" "0"
+rm -f "$T/opening"
+
+# opened app exited cleanly (e.g. hold Back / KEY_EXIT) before OPENING_WINDOW expires -> running lacks it -> recover immediately!
+cat > "$T/luna_exited" <<'M'
+#!/bin/sh
+case "$*" in
+  *applicationManager/running*) echo '{"returnValue":true,"running":[{"id":"com.hearthng.launcher"}]}' ;;
+  *) exec "$T/luna" "$@" ;;
+esac
+M
+chmod +x "$T/luna_exited"
+: > "$T/luna.log"; echo "4990:com.lampac.tv" > "$T/opening"
+LUNA_OVERRIDE="$T/luna_exited" FAKE_NOW=100 EMPTY_DELAY_S=0 OPENING_FLAG="$T/opening" run watch >/dev/null 2>&1
+check "watch: empty foreground opens Hearth at once when opened app is no longer running" "$(grep -c 'launch .*com.hearthng.launcher' "$T/luna.log") $([ -e "$T/opening" ] && echo kept || echo gone)" "1 gone"
+
+: > "$T/luna.log"; echo "4997:com.lampac.tv" > "$T/opening"
+LUNA_OVERRIDE="$T/luna_exited" FAKE_NOW=100 EMPTY_DELAY_S=0 OPENING_FLAG="$T/opening" run watch >/dev/null 2>&1
+check "watch: empty foreground still ignored during initial 4s spawn window before app enters running" "$(grep -c 'launch .*com.hearthng.launcher' "$T/luna.log")" "0"
+
+cat > "$T/luna_running" <<'M'
+#!/bin/sh
+case "$*" in
+  *applicationManager/running*) echo '{"returnValue":true,"running":[{"id":"com.lampac.tv"}]}' ;;
+  *) exec "$T/luna" "$@" ;;
+esac
+M
+chmod +x "$T/luna_running"
+: > "$T/luna.log"; echo "4990:com.lampac.tv" > "$T/opening"
+LUNA_OVERRIDE="$T/luna_running" FAKE_NOW=100 EMPTY_DELAY_S=0 OPENING_FLAG="$T/opening" run watch >/dev/null 2>&1
+check "watch: empty foreground still ignored while opened app remains in running" "$(grep -c 'launch .*com.hearthng.launcher' "$T/luna.log")" "0"
+rm -f "$T/opening"
+
+# ignored when TV is in Suspend
+cat > "$T/luna_suspend" <<'M'
+#!/bin/sh
+case "$*" in
+  *getPowerState*) echo '{"returnValue":true,"state":"Suspend"}' ;;
+  *) exec "$T/luna" "$@" ;;
+esac
+M
+chmod +x "$T/luna_suspend"; : > "$T/luna.log"
+LUNA_OVERRIDE="$T/luna_suspend" FAKE_NOW=100 run watch >/dev/null 2>&1
+check "watch: empty foreground ignored when TV is in standby" "$(grep -c 'launch .*com.hearthng.launcher' "$T/luna.log")" "0"
+
+# stale home_seen retries after RETRY_HOME_S instead of staying stuck on shim
+cat > "$T/luna_retry" <<'M'
+#!/bin/sh
+case "$*" in
+  *getForegroundAppInfo*) printf '{"returnValue":true,"appId":"com.webos.app.home"}\n{"returnValue":true,"appId":"com.webos.app.home"}\n' ;;
+  *) exec "$T/luna" "$@" ;;
+esac
+M
+chmod +x "$T/luna_retry"; : > "$T/luna.log"
+T="$T" DIR="$D" APP_DIR="$APP" LAUNCHER="$L" LINK="$T/init.d/47-launcher-takeover" LOG="$T/log" LOCK="$T/lock" \
+GUARD_PID="$T/guard.pid" PROC="$T/proc" MOUNTS="$T/mounts" LUNA_SEND="$T/luna_retry" MOUNT_CMD="$T/mount" UMOUNT_CMD="$T/umount" \
+WATCH_PID="$T/watch.pid" VERIFY_PID="$T/verify.pid" ALIVE_FILE="$T/alive" MARK_FILE="$T/mark" KEEP_LOG="$T/keep.log" \
+KILL_CMD="$T/kill" KILL_LOG="$T/kills" BLOCK_SCHEMA="$T/schema" SYSTEMCTL="$T/systemctl" KILLALL="$T/killall" UPTIME_FILE="$T/uptime" \
+OPENING_FLAG="$T/opening" RETRY_HOME_S=0 FAKE_NOW=100 NAP=true EMPTY_DELAY_S=0 WAIT_SAM=3 DRY_RUN=1 sh "$D/takeover.sh" watch >/dev/null 2>&1
+check "watch: repeat home report after retry window asks again instead of getting stuck" "$(grep -c 'launch .*com.hearthng.launcher' "$T/luna.log")" "2"
 
 # ---- apply ----
 reset; touch "$T/obey_nudge"

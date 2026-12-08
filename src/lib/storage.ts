@@ -8,6 +8,7 @@ import {BACKGROUND_IDS} from './backgrounds';
 import {currentPhotoId, currentSaverSource} from './legacyids';
 import {cleanEdits, type SourceEdits} from './sourceicons';
 import {CLOCK_FONT_IDS, restoreThemeFonts, type ClockFont} from './clockfont';
+import {DATE_FORMATS, type DateFormat} from './dateformat';
 import {SCROLL_SPEED_IDS, type ScrollSpeed} from './scrollspeed';
 import {writeWithRoom} from './storeguard';
 import {log} from './log';
@@ -64,6 +65,9 @@ export function rangeValues (name: RangeName): number[] {
 
 export type ClockAlign = 'left' | 'center' | 'right';
 
+/** p54p: a date or weather thickness: 0 = Auto (the clock's thickness), else a weight */
+export type SideWeight = 0 | ClockWeight;
+
 
 export interface ClockConfig {
 	size: number;
@@ -88,6 +92,16 @@ export interface ClockConfig {
 	/** how solid the whole widget is, % */
 	opacity: number;
 	showDate: boolean;
+	/** p3: how the date is written (see lib/clock.ts); missing in saved settings = `full`, the earlier look */
+	dateFormat: DateFormat;
+	/** p54p: the date's own font ('same' = the clock's), size (0 = auto) and weight (0 = auto, follows clock; missing = 300) */
+	dateFont: string;
+	dateSize: number;
+	dateWeight: SideWeight;
+	/** p54p: the same three for the weather line */
+	weatherFont: string;
+	weatherSize: number;
+	weatherWeight: SideWeight;
 	/** AM/PM beside the time (12-hour mode only) */
 	showPeriod: boolean;
 	/** which side of its position the clock, date and weather line up on */
@@ -333,6 +347,9 @@ export const DEFAULT_CLOCK: ClockConfig = {
 	scrim: RANGES.clockScrim.def,
 	opacity: RANGES.clockOpacity.def,
 	showDate: true,
+	dateFormat: 'full',
+	dateFont: 'same', dateSize: 0, dateWeight: 0,
+	weatherFont: 'same', weatherSize: 0, weatherWeight: 0,
 	showPeriod: true,
 	align: 'center'             // P113 (P41f had left)
 };
@@ -593,6 +610,11 @@ function stashFrom (parsed: Saved): PresetLook | null {
 	return lookOf(fromSaved(merged as Saved));
 }
 
+/** p54p: saved date/weather look values; anything unknown reads as today's look */
+function sideFont (v: unknown): string { return typeof v === 'string' && CLOCK_FONT_IDS.indexOf(v) !== -1 ? v : 'same'; }
+function sideSize (v: unknown): number { return typeof v === 'number' && v >= 20 && v <= 120 ? Math.round(v) : 0; }
+function sideWeight (v: unknown): SideWeight { return v === 0 || v === 200 || v === 400 || v === 500 || v === 600 || v === 700 ? v : 300; }
+
 /** The saved settings, every value checked (a wrong or missing one falls back to its default). */
 function fromSaved (parsed: Saved): UserConfig {
 	const w: Partial<WallpaperConfig> = parsed.wallpaper || {};
@@ -698,6 +720,13 @@ function fromSaved (parsed: Saved): UserConfig {
 			scrim: typeof c.scrim === 'number' ? ranged(c.scrim, 'clockScrim') : 0,   // saved config from before the row existed: stays Off (no change for updaters)
 			opacity: ranged(c.opacity, 'clockOpacity'),
 			showDate: c.showDate !== false,
+			dateFormat: typeof c.dateFormat === 'string' && DATE_FORMATS.indexOf(c.dateFormat as DateFormat) !== -1 ? (c.dateFormat as DateFormat) : 'full',
+			dateFont: sideFont(c.dateFont),
+			dateSize: sideSize(c.dateSize),
+			dateWeight: sideWeight(c.dateWeight),
+			weatherFont: sideFont(c.weatherFont),
+			weatherSize: sideSize(c.weatherSize),
+			weatherWeight: sideWeight(c.weatherWeight),
 			showPeriod: c.showPeriod !== false,
 			align: c.align === 'center' || c.align === 'right' ? c.align : 'left'
 		},

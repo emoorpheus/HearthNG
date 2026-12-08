@@ -5,7 +5,10 @@ import {createRequire} from 'node:module';
 import {join, relative} from 'node:path';
 const require = createRequire(import.meta.url);
 let ts;
-try { ts = require('typescript'); if (!ts.createSourceFile) throw new Error('no API'); } catch { try { ts = require('/tmp/ast/node_modules/typescript'); } catch { console.log('lang-scan: needs typescript 5 (npm i typescript@5 in a scratch folder, or TS 5 in node_modules)'); process.exit(2); } }
+for (const mod of ['typescript', 'typescript5', '/tmp/ast/node_modules/typescript']) {
+  try { const m = require(mod); if (m && m.createSourceFile) { ts = m; break; } } catch { /* try next */ }
+}
+if (!ts) { console.log('lang-scan: needs typescript 5 (npm i typescript@5 in a scratch folder, or TS 5 in node_modules)'); process.exit(2); }
 const root = new URL('../src/', import.meta.url).pathname;
 // Not scanned by design (AGENT: font names, language names, debug/log lines and shell texts stay English): brand and font tables,
 // city data (undecided), the Debug/Tests tab, theme colour values, remote drawing labels (brands) and the files that build shell commands.

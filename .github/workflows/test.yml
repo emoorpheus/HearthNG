@@ -19,8 +19,6 @@ jobs:
           node-version: '20'
           cache: npm
       - run: npm ci
-      # scripts/test-langscan.mjs reads the code with the TypeScript 5 API
-      - run: npm i --prefix /tmp/ast typescript@5
       - run: npm test
       - run: npm run build
       # Error level only: the scripts still carry warnings and notes.

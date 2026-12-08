@@ -44,6 +44,32 @@ export const BUILTIN_FONTS: readonly ClockFontInfo[] = [
 
 export const BUILTIN_FONT_IDS: readonly string[] = BUILTIN_FONTS.map((f) => f.id);
 
+// p29: the thickness rows offer only the weights a font really has (based on files loaded in theme/global.css).
+export const ALL_WEIGHTS: readonly number[] = [200, 300, 400, 500, 600, 700];
+const FROM_300: readonly number[] = [300, 400, 500, 600, 700];
+const FROM_400: readonly number[] = [400, 500, 600, 700];
+const REGULAR_ONLY: readonly number[] = [400];
+export const FONT_WEIGHTS: Record<string, readonly number[]> = {
+	inter: ALL_WEIGHTS, tv: ALL_WEIGHTS, poppins: ALL_WEIGHTS, oswald: ALL_WEIGHTS, mono: ALL_WEIGHTS, outfit: ALL_WEIGHTS, worksans: ALL_WEIGHTS,
+	bricolage: ALL_WEIGHTS, bigshoulders: ALL_WEIGHTS, jetbrains: ALL_WEIGHTS, nunito: ALL_WEIGHTS, montserrat: ALL_WEIGHTS, jost: ALL_WEIGHTS, raleway: ALL_WEIGHTS,
+	serif: FROM_300, jura: FROM_300,
+	tektur: FROM_400, lora: FROM_400, pixelify: FROM_400, playfair: FROM_400,
+	poiret: REGULAR_ONLY, bebas: REGULAR_ONLY, bevan: REGULAR_ONLY, alfaslab: REGULAR_ONLY, greatvibes: REGULAR_ONLY, pinyon: REGULAR_ONLY, kaushan: REGULAR_ONLY
+};
+
+/** The weights this font id offers ('default' = the labels' own font, Inter); an unknown id (a theme font) = Regular only. */
+export function fontWeights (id: string): readonly number[] {
+	return FONT_WEIGHTS[id === 'default' ? 'inter' : id] || REGULAR_ONLY;
+}
+
+/** The weight actually drawn: the saved value if the font has it, else the nearest one it has (the lighter on a tie). */
+export function nearestWeight (id: string, saved: number): number {
+	const list = fontWeights(id);
+	let best = list[0];
+	for (let i = 0; i < list.length; i++) if (Math.abs(list[i] - saved) < Math.abs(best - saved)) best = list[i];
+	return best;
+}
+
 // P80: the fonts of the loaded theme are added to these two lists in place (so every holder of the lists sees them);
 // no theme = exactly the built-in fonts.
 export const CLOCK_FONTS: ClockFontInfo[] = BUILTIN_FONTS.slice();

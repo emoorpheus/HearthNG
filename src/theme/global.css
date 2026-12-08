@@ -231,6 +231,9 @@ html, body {
 	stroke-linecap: round;
 	stroke-linejoin: round;
 }
+/* #65: the high/low thermometers sit right before their number; the low one has a gap before it */
+.clock__weather-icon--range { margin-right: 0.05em; }
+.clock__weather-icon--low { margin-left: 0.55em; }
 
 /* ---------- rows ---------- */
 
@@ -516,8 +519,8 @@ html, body {
 	flex-direction: row;
 	margin: 36px 0 28px;
 }
-/* p14: the main tab bar is a window of fixed width (Settings.tsx PANEL_W); the pills slide inside it (old pills: padding 10px 24px, margin-right 16px, letter-spacing 0.1em; Debug/Tests-tab bar already used the tight values below) */
-.settings__tabwin { margin: 30px 0 22px -8px; padding: 6px 8px; box-sizing: border-box; overflow: hidden; }
+/* Full settings width (HelpPanel sits below the tab bar, so no horizontal split is needed here); overflowing pills fade cleanly at the edges */
+.settings__tabwin { margin: 30px -8px 22px; padding: 6px 8px; box-sizing: border-box; overflow: hidden; }
 .settings__tabwin .settings__tabs { margin: 0; position: relative; -webkit-transition: -webkit-transform var(--motion-focus-ms) ease-out; transition: transform var(--motion-focus-ms) ease-out; }
 .settings__toolbar {
 	display: flex;

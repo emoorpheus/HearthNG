@@ -28,8 +28,8 @@ export const POWER_ON_DIR = '/media/developer/launcher-poweron';
 export const POWER_ON_LINK = '/var/lib/webosbrew/init.d/45-launcher-poweron';
 /** Written by the start-up check at each start: the app bootd loaded then ('stock' for none). Gone after a restart. */
 export const LOADED_FILE = '/tmp/launcher-poweron.loaded';
-/** The reasons that mean "someone switched the TV on": the remote's power button, the TV's own button, a cold start. */
-export const POWER_ON_REASONS = ['remoteKey', 'localKey', 'micomPower'] as const;
+/** The reasons that mean "someone switched the TV on": the remote's power button, the TV's own button, a cold start, or a full reboot. */
+export const POWER_ON_REASONS = ['remoteKey', 'localKey', 'micomPower', 'reboot', 'cold'] as const;
 /** Optional ("Also when woken over the network"): a Wake-on-LAN packet, which is how phone apps and home automation
  *  (e.g. Home Assistant's "turn on") switch the TV on, and also how a phone casting to a TV that is off wakes it. */
 export const NETWORK_REASONS = ['wakeOnWiFi', 'wakeOnLan'] as const;

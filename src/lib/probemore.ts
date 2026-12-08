@@ -64,8 +64,8 @@ export function summariseKeys (out: string): {text: string; keys: number; hook: 
 	return {text: parts.join(' | ') || 'no key events seen', keys, hook};
 }
 
-export const APPS_JSON = 'https://raw.githubusercontent.com/rudra-avatar/Hearth/main/repo/apps.json';
-const IPK_URL = /^https:\/\/github\.com\/rudra-avatar\/Hearth\/releases\/download\/[A-Za-z0-9._\/-]+$/;
+export const APPS_JSON = 'https://raw.githubusercontent.com/emoorpheus/HearthNG/main/repo/apps.json';
+const IPK_URL = /^https:\/\/github\.com\/emoorpheus\/HearthNG\/releases\/download\/[A-Za-z0-9._\/-]+$/;
 export const FETCH = (url: string, out: string): string => `(wget -q -O ${out} "${url}" 2>/tmp/hearth-probe.err || curl -s -L -o ${out} "${url}" 2>>/tmp/hearth-probe.err)`;
 
 /** The newest release's address, size and SHA-256 from the Homebrew list, or why not. */
@@ -74,7 +74,7 @@ export function readRelease (json: string): {url: string; sha: string; size: num
 	try { data = JSON.parse(json); } catch (e) { return 'apps.json is not readable'; }
 	const m = data && data.packages && data.packages[0] && data.packages[0].manifest;
 	if (!m || typeof m.ipkUrl !== 'string') return 'apps.json has no ipkUrl';
-	if (!IPK_URL.test(m.ipkUrl)) return 'ipkUrl is not a Hearth release address';
+	if (!IPK_URL.test(m.ipkUrl)) return 'ipkUrl is not a HearthNG release address';
 	const sha = m.ipkHash && typeof m.ipkHash.sha256 === 'string' ? m.ipkHash.sha256.toLowerCase() : '';
 	if (!/^[0-9a-f]{64}$/.test(sha)) return 'apps.json has no SHA-256';
 	return {url: m.ipkUrl, sha, size: Number(m.ipkSize) || 0};

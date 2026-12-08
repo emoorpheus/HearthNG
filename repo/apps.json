@@ -14,18 +14,18 @@
       "fullDescriptionUrl": "https://raw.githubusercontent.com/emoorpheus/HearthNG/main/repo/description.html",
       "manifest": {
         "id": "com.hearthng.launcher",
-        "version": "1.0.4",
+        "version": "1.0.5",
         "type": "web",
         "title": "HearthNG for webOS",
         "appDescription": "HearthNG (a fork of Hearth): a fast, calm home screen for LG webOS TVs: clock, weather, your apps and inputs, wallpaper or slideshow.",
         "iconUri": "https://raw.githubusercontent.com/emoorpheus/HearthNG/main/public/largeIcon.png",
         "sourceUrl": "https://github.com/emoorpheus/HearthNG",
         "rootRequired": "optional",
-        "ipkUrl": "https://github.com/emoorpheus/HearthNG/releases/download/v1.0.4/com.hearthng.launcher_1.0.4_all.ipk",
+        "ipkUrl": "https://github.com/emoorpheus/HearthNG/releases/download/v1.0.5/com.hearthng.launcher_1.0.5_all.ipk",
         "ipkHash": {
-          "sha256": "9ea435a8409d26110c460833e037cac0623e8ebce79f59b0a62a8af4631436e3"
+          "sha256": "8c06c18b9843292119f8ac6fb41a957bcd5f7340a75ef3d224fbd993dc1de512"
         },
-        "ipkSize": 22176116
+        "ipkSize": 19539044
       }
     }
   ]

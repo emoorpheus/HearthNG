@@ -27,7 +27,7 @@ const stock = JSON.stringify({
 const built = JSON.parse(h.buildOverride(stock, 'youtube.leanback.v4'));
 const table = built.common.firstAppByPowerOnReason;
 eq([table.remoteKey, table.localKey, table.upDownKey].join(), 'youtube.leanback.v4,youtube.leanback.v4,{LAST_APP}', 'the power button and the TV\'s button open the chosen app; the channel keys are left alone');
-eq([table.micomPower, table.remoteKey].join(), 'youtube.leanback.v4,youtube.leanback.v4', 'the cold-start key is set too, even where LG\'s table on this TV lacks it (full PR, P57a)');
+eq([table.micomPower, table.reboot, table.cold, table.remoteKey].join(), 'youtube.leanback.v4,youtube.leanback.v4,youtube.leanback.v4,youtube.leanback.v4', 'the cold-start and full-reboot keys are set too, even where LG\'s table on this TV lacks them');
 eq([table.netflix, table.amazon].join(), 'netflix,amazon', 'the Netflix and Prime Video buttons keep LG\'s own apps');
 eq(table.wakeOnWiFi === undefined && table.hdmiCec === undefined, true, 'network wake-ups and HDMI-CEC are not given an app (they go where they ask)');
 eq(JSON.stringify({...built, common: {...built.common, firstAppByPowerOnReason: JSON.parse(stock).common.firstAppByPowerOnReason}}), JSON.stringify(JSON.parse(stock)), 'everything else is LG\'s file unchanged');

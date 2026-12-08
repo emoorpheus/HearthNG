@@ -11,6 +11,7 @@ import {useOkPress} from '../hooks/useOkPress';
 import {LAYOUT} from '../theme/tokens';
 import {t as tt} from '../i18n';
 import {edgeDirection, edgeDepth} from '../lib/pointer';
+import {computeTabShift, tabVisibilities, type TabSpan} from '../lib/tabbar';
 
 export interface SettingsTab {
 	id: string;
@@ -325,21 +326,24 @@ export function Settings ({tabs, active, onToggle, onRecent, onOption, onRefresh
 		const first = kids && kids[0] as HTMLElement | undefined;
 		const el = kids && kids[tabIndex] as HTMLElement | undefined;
 		if (!win || !kids || !first || !el) return;
-		const byPointer = pointerSelRef.current === tabIndex; pointerSelRef.current = -1;
-		if (byPointer) return;          // p29: a pill picked with the pointer keeps the bar where it is
 		const room = win.clientWidth - 16;          // 8 px padding each side (room for the focus border)
-		const at = (e: HTMLElement) => e.offsetLeft - first.offsetLeft;
-		const l = at(el);
-		const r = l + el.offsetWidth;
-		let next = tabShiftRef.current;
-		if (tabIndex === 0 || r <= room) next = 0;
-		else if (l < next) next = l;
-		else if (r > next + room) next = r - room;
+		const firstLeft = first.offsetLeft;
+		const spans: TabSpan[] = [];
 		for (let i = 0; i < kids.length; i++) {
 			const k = kids[i] as HTMLElement;
-			const whole = at(k) >= next - 1 && at(k) + k.offsetWidth <= next + room + 1;
-			k.style.opacity = whole ? '' : '0';
-			k.style.pointerEvents = whole ? '' : 'none';
+			spans.push({left: k.offsetLeft - firstLeft, width: k.offsetWidth});
+		}
+		const cur = spans[tabIndex];
+		const byPointer = pointerSelRef.current === tabIndex; pointerSelRef.current = -1;
+		// p29: a wholly visible pill picked with the pointer keeps the bar stationary; a clipped edge pill slides into view
+		if (byPointer && cur.left >= tabShiftRef.current - 1 && cur.left + cur.width <= tabShiftRef.current + room + 1) return;
+		const next = computeTabShift(spans, tabIndex, room, tabShiftRef.current);
+		const vis = tabVisibilities(spans, next, room);
+		for (let i = 0; i < kids.length; i++) {
+			const k = kids[i] as HTMLElement;
+			const v = vis[i];
+			k.style.opacity = v === 'whole' ? '' : v === 'partial' ? '0.55' : '0';
+			k.style.pointerEvents = v === 'hidden' ? 'none' : '';
 		}
 		if (next !== tabShiftRef.current) { tabShiftRef.current = next; setTabShift(next); }
 	}, [tabIndex, labelKey]);
@@ -380,7 +384,7 @@ export function Settings ({tabs, active, onToggle, onRecent, onOption, onRefresh
 			<div class="settings">
 				<h1 class="settings__title">{tt('settings.settings')}</h1>
 				<p class="settings__hint">{hint} · {tt('settings.homeLeaveHint')}</p>
-				<div class="settings__tabwin" ref={winRef} style={{width: PANEL_W}} onMouseMove={onTabsMove} onMouseLeave={() => { if (rafRef.current || edgeRef.current.dir) stopTabScroll(); }}>
+				<div class="settings__tabwin" ref={winRef} onMouseMove={onTabsMove} onMouseLeave={() => { if (rafRef.current || edgeRef.current.dir) stopTabScroll(); }}>
 					<div class="settings__tabs" ref={tabsRef} style={{transform: `translateX(${-tabShiftRef.current}px)`, WebkitTransform: `translateX(${-tabShiftRef.current}px)`}}>
 						{labels.map((label, i) => (
 							<div

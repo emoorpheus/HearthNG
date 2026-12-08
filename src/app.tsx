@@ -267,7 +267,7 @@ export function App () {
 		const a = config.fadeStrength / 100;
 		setRootVars({'--fade-display': a > 0 ? 'block' : 'none', '--fade-height': `${config.fadeHeight}%`, '--fade-a': String(a), '--fade-b': (a * 0.55).toFixed(3), '--fade-c': (a * 0.2).toFixed(3)});
 	}, [config.fadeStrength, config.fadeHeight]);
-	useEffect(() => { applyTheme(config.theme); applyBackground(config.background, THEMES[config.theme], config.wallpaper.mode === 'gradient'); }, [config.theme, config.background, config.wallpaper.mode]);
+	useEffect(() => { applyTheme(config.theme); applyBackground(config.background, THEMES[config.theme], config.wallpaper.mode === 'gradient', config.wallpaperOpacity); }, [config.theme, config.background, config.wallpaper.mode, config.wallpaperOpacity]);
 	// P77 Icon colour: overrides the shape colours of the mono styles after the theme's own; Follow theme re-applies the theme (once, only after an override).
 	const inkOverridden = useRef(false);
 	useEffect(() => {
@@ -279,7 +279,10 @@ export function App () {
 	}, [config.theme, config.iconColor, config.iconStyle, config.iconLight]);
 
 	// P80: a font of the loaded theme is read from the TV only when the widget or the names use it (nothing otherwise)
-	useEffect(() => { if (isThemeFont(config.clock.font) || isThemeFont(config.labelFont)) ensureThemeFonts([config.clock.font, config.labelFont]); }, [config.clock.font, config.labelFont]);
+	useEffect(() => {
+		const used = [config.clock.font, config.clock.dateFont, config.clock.weatherFont, config.labelFont];
+		if (used.some(isThemeFont)) ensureThemeFonts(used);
+	}, [config.clock.font, config.clock.dateFont, config.clock.weatherFont, config.labelFont]);
 	// P81: a saved theme picked under Current theme (← →) is brought back and applied; the theme already in use is left alone
 	useEffect(() => {
 		const sel = config.themeSel;
@@ -621,7 +624,9 @@ export function App () {
 			else { setScreen(keepKeyMapper); setMenu(null); setRecents(false); setWakes((n) => n + 1); }
 			// p22b: Hearth was in front already, so nobody came back: the highlight stays where the person put it (the TV, the helper or an update
 			// send such relaunches in bursts, and each one used to put the highlight back on the first app while the person was browsing)
-			if (inFront && screenRef.current === 'home') log('home: relaunch while in front, highlight kept');
+			// p11 / 2.3.0: ONLY a real Home key seen by the page restarts the highlight; relaunch bursts never throw the highlight back to the start.
+			if (inFront && homeKey) { setHomeResets((n) => n + 1); log('home: Home key seen in front, highlight restarted'); }
+			else if (inFront && screenRef.current === 'home') log(`home: relaunch while in front, highlight kept${twice ? ' (two relaunches close together, no Home key seen)' : ''}`);
 			// a burst of presses makes one note and one touch set per 2.5 s
 			const now = Date.now();
 			if (now - lastRelaunchNote < 2500) return;
@@ -1259,6 +1264,18 @@ export function App () {
 			}
 			else if (optionId === 'languageRemove') { removePack(); updateConfig({...config, language: 'en'}); showToast(tt('app.languageRemoved')); }
 			else if (optionId === 'resetLook') { updateConfig(resetLook(config)); showToast(tt('app.visualSettingsResetTo')); }
+			else if (optionId === 'restartTv') {
+				const close = () => setNotice(null);
+				setNotice({
+					title: tt('restart.title'),
+					text: tt('restart.text'),
+					buttons: [
+						{label: tt('act.restartTv'), tone: 'danger', run: () => { close(); onPowerOnRestart(); }},
+						{label: tt('appmenu.cancel'), tone: 'light', run: close}
+					],
+					onBack: close
+				});
+			}
 			else if (optionId === 'undoAll') {       // U1: takes every Hearth change on the TV back, writes one log, then uninstalls Hearth
 				setNotice({
 					title: tt('undoall.title'),
@@ -1502,7 +1519,7 @@ export function App () {
 			return;
 		}
 		updateConfig(next);
-	}, [config, showToast, systemInfo, tvInput, openGroups]);
+	}, [config, showToast, systemInfo, tvInput, openGroups, onPowerOnRestart]);
 
 	const onRefresh = useCallback(() => {
 		manualLoad.current = true;

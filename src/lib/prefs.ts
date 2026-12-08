@@ -4,16 +4,16 @@
 
 import {recordedCode} from './homekeycore';
 import {extraCount} from './extrakeyscore';
-import {sizeLabel} from './clock';
+import {DATE_FORMATS, formatDate, sizeLabel} from './clock';
 import type {OptionItem} from '../components/OptionList';
 import type {ThemeName} from '../theme/tokens';
 import {BACKGROUND_IDS, PHOTO_SHOW, backgroundLabel} from './backgrounds';
 import {
 	DEFAULT_CLOCK, DEFAULT_CONFIG, DEFAULT_WALLPAPER, DEFAULT_WEATHER, INTERVAL_VALUES, RANGES, rangeValues, stepValue,
-	type ClockAlign, type ClockFormat, type ClockWeight, type RangeName, type UserConfig
+	type ClockAlign, type ClockFormat, type ClockWeight, type RangeName, type SideWeight, type UserConfig
 } from './storage';
 import {LABEL_WEIGHTS, LABEL_SIZES, isMonoStyle, effectiveIconStyle, hasLightTile, hasPrefsBackup} from './storage';
-import {CLOCK_FONT_IDS, LABEL_FONT_IDS, fontLabel, type ClockFont} from './clockfont';
+import {CLOCK_FONT_IDS, LABEL_FONT_IDS, fontLabel, fontWeights, type ClockFont} from './clockfont';
 import {activeSlug, activeTheme, savedIndex, userThemeList} from './themelist';
 import {SCROLL_SPEED_IDS, scrollSpeedText} from './scrollspeed';
 import {TILE_SHAPE_IDS, tileShapeText} from './tileshape';
@@ -72,7 +72,7 @@ export interface SystemInfo {
 /** The options that run shell commands, so they can't work without root. */
 /** System rows that stay while root has failed (P83). */
 export const NO_ROOT_ROWS = ['updates', 'language', 'languageRemove', 'tvApps', 'noRootGuide', 'showDebug'];
-export const ROOT_OPTIONS = ['remap', 'replaceHome', 'samHome', 'homeApp', 'homeKey', 'preload', 'keepReady', 'keepRelaunch', 'tvInput', 'powerOnApp', 'lgLogo', 'quietPowerOff', 'screensaver', 'screensaverPictures', 'screensaverInterval', 'screensaverShuffle', 'screensaverCare', 'screensaverFit', 'screensaverDim', 'screensaverPowerOff', 'screensaverShow', 'undoAll'];
+export const ROOT_OPTIONS = ['remap', 'replaceHome', 'samHome', 'homeApp', 'homeKey', 'preload', 'keepReady', 'keepRelaunch', 'tvInput', 'powerOnApp', 'lgLogo', 'quietPowerOff', 'screensaver', 'screensaverPictures', 'screensaverInterval', 'screensaverShuffle', 'screensaverCare', 'screensaverFit', 'screensaverDim', 'screensaverPowerOff', 'screensaverShow', 'restartTv', 'undoAll'];
 
 
 /** Why a row is greyed out, or null when it is usable. */
@@ -182,6 +182,60 @@ function choice<T> (id: string, tab: PrefTab, values: readonly T[], get: (c: Use
 	};
 }
 
+/** p29: a thickness row whose steps are the weights the row's font really has (`fontWeights`). */
+function weightChoice (id: string, tab: PrefTab, fontOf: (c: UserConfig) => string, allowed: readonly number[], get: (c: UserConfig) => number, set: (c: UserConfig, v: number) => UserConfig): PrefDef {
+	const values = (c: UserConfig): number[] => fontWeights(fontOf(c)).filter((w) => allowed.indexOf(w) !== -1);
+	const shown = (c: UserConfig): number => {
+		const list = values(c);
+		const saved = get(c);
+		let best = list[0];
+		for (let i = 0; i < list.length; i++) if (Math.abs(list[i] - saved) < Math.abs(best - saved)) best = list[i];
+		return best;
+	};
+	return {
+		id, tab, kind: 'choice',
+		visible: (c) => values(c).length > 1,
+		text: (c) => weightText(shown(c) as ClockWeight),
+		change: (c, press) => set(c, stepValue(values(c), shown(c), delta(press), press === 'ok'))
+	};
+}
+
+/** p54p: a font row for the date or weather line: 'Same as clock' first, then the clock's fonts */
+function sideFontChoice (id: string, tab: PrefTab, get: (c: UserConfig) => string, set: (c: UserConfig, v: string) => UserConfig, visible: (c: UserConfig) => boolean): PrefDef {
+	const values = (): string[] => ['same'].concat(CLOCK_FONT_IDS);
+	const shown = (c: UserConfig): string => (CLOCK_FONT_IDS.indexOf(get(c)) !== -1 ? get(c) : 'same');
+	return {
+		id, tab, kind: 'choice', visible,
+		text: (c) => (shown(c) === 'same' ? td('pref.sameAsClock') : fontLabel(shown(c))),
+		change: (c, press) => set(c, stepValue(values(), shown(c), delta(press), press === 'ok'))
+	};
+}
+
+const SIDE_SIZES: readonly number[] = [0, 20, 30, 40, 50, 60, 70, 80];
+function sideSizeChoice (id: string, tab: PrefTab, get: (c: UserConfig) => number, set: (c: UserConfig, v: number) => UserConfig, visible: (c: UserConfig) => boolean): PrefDef {
+	return {...choice(id, tab, SIDE_SIZES, (c) => (SIDE_SIZES.indexOf(get(c)) !== -1 ? get(c) : 0), set, (v) => (v === 0 ? td('pref.auto') : `${v}`)), visible};
+}
+
+function sideWeightChoice (id: string, tab: PrefTab, fontOf: (c: UserConfig) => string, get: (c: UserConfig) => number, set: (c: UserConfig, v: SideWeight) => UserConfig, visible: (c: UserConfig) => boolean): PrefDef {
+	const values = (c: UserConfig): number[] => [0].concat(fontWeights(fontOf(c)));
+	const shown = (c: UserConfig): number => {
+		const saved = get(c);
+		if (saved === 0) return 0;
+		const list = values(c).slice(1);
+		let best = list[0];
+		for (let i = 0; i < list.length; i++) if (Math.abs(list[i] - saved) < Math.abs(best - saved)) best = list[i];
+		return best;
+	};
+	return {
+		id, tab, kind: 'choice',
+		visible: (c) => visible(c) && fontWeights(fontOf(c)).length > 1,
+		text: (c) => (shown(c) === 0 ? td('pref.auto') : weightText(shown(c) as ClockWeight)),
+		change: (c, press) => set(c, stepValue(values(c), shown(c), delta(press), press === 'ok') as SideWeight)
+	};
+}
+
+const sideFontOf = (own: string, c: UserConfig): string => (CLOCK_FONT_IDS.indexOf(own) !== -1 ? own : c.clock.font);
+
 function range (id: string, tab: PrefTab, name: RangeName, get: (c: UserConfig) => number, set: (c: UserConfig, v: number) => UserConfig, text: (v: number) => string): PrefDef {
 	return choice(id, tab, rangeValues(name), get, set, text);
 }
@@ -263,7 +317,10 @@ const WEATHER_PREFS: PrefDef[] = [
 	toggle('weatherCityName', 'clock',
 		(c) => c.weather.showCity, (c, v) => ({...c, weather: {...c.weather, showCity: v}})),
 	toggle('weatherRange', 'clock',
-		(c) => c.weather.showRange, (c, v) => ({...c, weather: {...c.weather, showRange: v}}))
+		(c) => c.weather.showRange, (c, v) => ({...c, weather: {...c.weather, showRange: v}})),
+	sideFontChoice('weatherFont', 'clock', (c) => c.clock.weatherFont, (c, v) => ({...c, clock: {...c.clock, weatherFont: v}}), (c) => c.weather.on),
+	sideSizeChoice('weatherSize', 'clock', (c) => c.clock.weatherSize, (c, v) => ({...c, clock: {...c.clock, weatherSize: v}}), (c) => c.weather.on),
+	sideWeightChoice('weatherWeight', 'clock', (c) => sideFontOf(c.clock.weatherFont, c), (c) => c.clock.weatherWeight, (c, v) => ({...c, clock: {...c.clock, weatherWeight: v}}), (c) => c.weather.on)
 ];
 
 
@@ -396,8 +453,7 @@ const BASE_PREFS: PrefDef[] = [
 		LABEL_FONT_IDS, (c) => c.labelFont, (c, v) => ({...c, labelFont: v}), (v) => (v === 'default' ? td('common.default') : fontLabel(v as ClockFont))),
 	choice('labelSize', 'look',
 		LABEL_SIZES, (c) => c.labelSize, (c, v) => ({...c, labelSize: v}), (v) => `${v}%`),
-	choice('labelWeight', 'look',
-		LABEL_WEIGHTS, (c) => c.labelWeight, (c, v) => ({...c, labelWeight: v}), (v) => weightText(v as ClockWeight)),
+	weightChoice('labelWeight', 'look', (c) => c.labelFont, LABEL_WEIGHTS, (c) => c.labelWeight, (c, v) => ({...c, labelWeight: v})),
 	choice('homeFocus', 'look',
 		HOME_FOCUS_IDS, (c) => c.homeFocus, (c, v) => ({...c, homeFocus: v}), homeFocusText),
 	choice('scrollSpeed', 'look',
@@ -443,14 +499,18 @@ const BASE_PREFS: PrefDef[] = [
 		(c) => c.clock.show, (c, v) => ({...c, clock: {...c.clock, show: v}})),
 	choice('clockFont', 'clock',
 		CLOCK_FONT_IDS, (c) => c.clock.font, (c, v) => ({...c, clock: {...c.clock, font: v}}), (v) => fontLabel(v)),
-	choice('clockWeight', 'clock',
-		WEIGHTS, (c) => c.clock.weight, (c, v) => ({...c, clock: {...c.clock, weight: v}}), (v) => weightText(v)),
+	weightChoice('clockWeight', 'clock', (c) => c.clock.font, WEIGHTS, (c) => c.clock.weight, (c, v) => ({...c, clock: {...c.clock, weight: v as ClockWeight}})),
 	range('clockTop', 'clock',
 		'clockTop', (c) => c.clock.top, (c, v) => ({...c, clock: {...c.clock, top: v}}), (v) => `${v}%`),
 	range('clockLeft', 'clock',
 		'clockLeft', (c) => c.clock.left, (c, v) => ({...c, clock: {...c.clock, left: v}}), (v) => `${v}%`),
 	toggle('showDate', 'clock',
 		(c) => c.clock.showDate, (c, v) => ({...c, clock: {...c.clock, showDate: v}})),
+	choice('dateFormat', 'clock',
+		DATE_FORMATS, (c) => c.clock.dateFormat, (c, v) => ({...c, clock: {...c.clock, dateFormat: v}}), (v) => formatDate(new Date(), v)),
+	sideFontChoice('dateFont', 'clock', (c) => c.clock.dateFont, (c, v) => ({...c, clock: {...c.clock, dateFont: v}}), (c) => c.clock.showDate),
+	sideSizeChoice('dateSize', 'clock', (c) => c.clock.dateSize, (c, v) => ({...c, clock: {...c.clock, dateSize: v}}), (c) => c.clock.showDate),
+	sideWeightChoice('dateWeight', 'clock', (c) => sideFontOf(c.clock.dateFont, c), (c) => c.clock.dateWeight, (c, v) => ({...c, clock: {...c.clock, dateWeight: v}}), (c) => c.clock.showDate),
 	toggle('showPeriod', 'clock',
 		(c) => c.clock.showPeriod, (c, v) => ({...c, clock: {...c.clock, showPeriod: v}})),
 
@@ -597,6 +657,10 @@ const BASE_PREFS: PrefDef[] = [
 		text: () => td('act.remove'),
 		shownWith: () => hasPack()
 	},
+	{
+		id: 'restartTv', tab: 'system', kind: 'action',
+		text: () => td('act.restartTv')
+	},
 	toggle('showDebug', 'system',
 		(c) => c.showDebug, (c, v) => ({...c, showDebug: v})),
 	{
@@ -622,16 +686,16 @@ const LAYOUT: [PrefTab, string, string[]][] = [
 	['look', 'Recent apps', ['recentsSize']],
 	['look', '', ['resetLook']],
 	['clock', '', ['widgetOn']],
-	['clock', 'Time and date', ['clockFormat', 'showPeriod', 'showDate']],
+	['clock', 'Time and date', ['clockFormat', 'showPeriod', 'showDate', 'dateFormat', 'dateFont', 'dateSize', 'dateWeight']],
 	['clock', 'Widget look', ['clockSize', 'clockFont', 'clockWeight', 'clockTop', 'clockLeft', 'clockAlign', 'clockColor', 'clockShadow', 'clockScrim', 'clockOpacity']],
-	['clock', 'Weather', ['weatherOn', 'weatherUnit', 'weatherCity', 'weatherCityName', 'weatherRange']],
+	['clock', 'Weather', ['weatherOn', 'weatherUnit', 'weatherCity', 'weatherCityName', 'weatherRange', 'weatherFont', 'weatherSize', 'weatherWeight']],
 	['wallpaper', '', ['wallpaper', 'wallpaperFit', 'interval', 'shuffle', 'wallpaperOpacity', 'fadeStrength']],   // P66b: few rows, no groups (was Background and Picture)
 	['saver', '', ['screensaver', 'screensaverPictures', 'screensaverInterval', 'screensaverShuffle', 'screensaverFit', 'screensaverCare', 'screensaverDim', 'screensaverPowerOff', 'screensaverShow']],
 	['system', '', ['updates', 'language', 'languageRemove']],
 	['system', 'Remote control', ['homeKey', 'remap']],
 	['system', 'TV start', ['tvApps', 'noRootGuide', 'tvInput', 'replaceHome', 'samHome', 'powerOnApp', 'lgLogo', 'homeApp']],
 	['system', 'Memory', ['preload', 'keepReady', 'keepRelaunch']],
-	['system', '', ['showDebug', 'undoAll']]
+	['system', '', ['restartTv', 'showDebug', 'undoAll']]
 ];
 
 const PLACE: Record<string, {tab: PrefTab; group: string; order: number}> = {};
