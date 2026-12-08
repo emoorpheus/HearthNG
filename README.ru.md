@@ -1,40 +1,42 @@
 <p align="center">
-  <img src="public/largeIcon.png" alt="HearthNG icon" width="120">
+  <img src="public/largeIcon.png" width="120" height="120" alt="Логотип HearthNG" />
 </p>
 
-<h1 align="center">HearthNG для webOS</h1>
+<h1 align="center">HearthNG для LG webOS</h1>
 
 <p align="center">
-  <strong>Современный, ультрабыстрый и лаконичный домашний экран (лаунчер) для телевизоров LG webOS.</strong><br>
-  Создан для чистого чёрного цвета на OLED, мгновенного отклика и полного контроля над аппаратной частью ТВ.
-</p>
-
-<p align="center">
-  <a href="README.md"><strong>English</strong></a> | <a href="README.ru.md"><strong>Русский</strong></a>
+  <b>Современный, ультрабыстрый и лаконичный домашний экран (лаунчер) для смарт-телевизоров LG webOS</b><br>
+  Создан для чистого чёрного цвета на OLED, мгновенного отклика, индикации активного HDMI и полного контроля над аппаратной частью ТВ.
 </p>
 
 <p align="center">
-  <a href="https://github.com/emoorpheus/HearthNG/releases/latest"><img src="https://img.shields.io/github/v/release/emoorpheus/HearthNG?color=brightgreen&label=release&logo=github" alt="Релиз"></a>
-  <img src="https://img.shields.io/badge/webOS-3.x%20--%2025%2B-blue" alt="Совместимость с webOS">
-  <img src="https://img.shields.io/badge/OLED-Pure%20Black%20%23000-black" alt="Оптимизировано для OLED">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/лицензия-MIT-green" alt="Лицензия"></a>
+  <a href="https://github.com/emoorpheus/HearthNG/releases/latest"><img src="https://img.shields.io/badge/релиз-v1.0.5-10B981.svg?style=flat-square" alt="Последний релиз" /></a>
+  <img src="https://img.shields.io/badge/webOS-3.x%20--%2025%2B-brightgreen.svg?style=flat-square" alt="Поддерживаемые webOS" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/лицензия-MIT-blue.svg?style=flat-square" alt="Лицензия" /></a>
+  <img src="https://img.shields.io/badge/язык-Русский%20%7C%20English-orange.svg?style=flat-square" alt="Языки" />
+</p>
+
+<p align="center">
+  <a href="README.md"><b>🇬🇧 Read documentation in English</b></a>
 </p>
 
 ---
 
-<p align="center">
-  <img src="docs/screenshots/ru/hero.png" alt="Главный экран HearthNG (OLED Black)" width="950">
-</p>
-
-## Обзор проекта
+## 🌟 О проекте
 
 **HearthNG** — это глубоко модернизированный независимый форк лаунчера [Hearth for webOS](https://github.com/rudra-avatar/Hearth), созданный для освобождения смарт-телевизоров LG от перегруженного, медлительного и переполненного рекламой стандартного интерфейса.
 
 В то время как заводской LG Home навязывает спонсорские баннеры, трейлеры с автовоспроизведением и бесконечные ряды рекомендаций, HearthNG обеспечивает мгновенный старт, плавные 60/120 кадров в секунду, аккуратный виджет часов и погоды, а также удобный однострочный список приложений — с полным управлением как кнопками пульта, так и курсором Magic Remote.
 
+<p align="center">
+  <img src="docs/screenshots/ru/hero.png" width="90%" alt="Главный экран HearthNG (OLED Black)" />
+  <br>
+  <i>Главный экран в режиме True Black (#000000) OLED: виджет часов и погоды и однострочная лента приложений</i>
+</p>
+
 ---
 
-## Ключевые особенности и инновации HearthNG
+## ✨ Ключевые особенности и инновации
 
 ### 1. Устранение состояния гонки при старте webOS 24/25 (`Помощник 18-ng5`)
 В современных версиях webOS (webOS 24 и 25 на линейках OLED C4, G4, M5 и др.) стандартный LG Home был перенесён в изолированный фоновый Flutter-процесс (`flutter-client -i com.webos.app.home`). На оригинальном Hearth это вызывало критический баг: при включении ТВ и немедленном запуске приложения системный демон SAM (`LAUNCH_LASTAPP`) в фоне вызывал LG Home, который затем принудительно перекрывал активное приложение пользователя и аварийно закрывал его.
@@ -47,7 +49,9 @@
 
 ### 2. Светодиодный индикатор активного видеосигнала HDMI
 <p align="center">
-  <img src="docs/screenshots/hearthng-hdmi-indicator.png" alt="Индикатор видеосигнала HDMI на Switch 2 и PS5" width="850">
+  <img src="docs/screenshots/hearthng-hdmi-indicator.png" width="85%" alt="Индикатор видеосигнала HDMI на Switch 2 и PS5" />
+  <br>
+  <i>Яркий зелёный индикатор активности на плитках HDMI с активным видеосигналом</i>
 </p>
 
 HearthNG опрашивает аппаратный статус портов External Input Manager (`com.webos.service.eim/getAllInputStatus`). Когда подключённая консоль (PlayStation 5, Nintendo Switch, Xbox) или ПК включены и передают активный видеосигнал, прямо на соответствующей плитке входа зажигается яркий **зелёный индикатор активности**.
@@ -56,7 +60,9 @@ HearthNG опрашивает аппаратный статус портов Ext
 
 ### 3. Блокировка всплывающих окон обновления LG (для ТВ с Root)
 <p align="center">
-  <img src="docs/screenshots/ru/settings-noupdate.png" alt="Блокировка обновления LG в настройках" width="850">
+  <img src="docs/screenshots/ru/settings-noupdate.png" width="85%" alt="Блокировка обновления LG в настройках" />
+  <br>
+  <i>Переключатель блокировки OTA-обновлений LG в разделе Настройки → Система → Запуск ТВ</i>
 </p>
 
 Системные обновления прошивки от LG часто закрывают уязвимости root-доступа и ломают сервисы Homebrew Channel. В HearthNG встроен переключатель в один клик в разделе *Настройки &rarr; Система &rarr; Запуск ТВ*, который блокирует системный апдейтер `/usr/sbin/update`, гарантируя защиту от нежелательных OTA-обновлений при сохранении работы всех homebrew-компонентов.
@@ -78,49 +84,85 @@ HearthNG опрашивает аппаратный статус портов Ext
 
 ---
 
-## Работа на реальном железе
+## 📺 Работа на реальном железе
 
 Прямой снимок экрана с телевизора **LG OLED 65M59LA** (webOS 25) с активными сигналами HDMI на консолях Nintendo Switch 2 и PlayStation 5:
 
 <p align="center">
-  <img src="docs/screenshots/hearthng-tv-real.png" alt="Скриншот с реального ТВ LG OLED 65M59LA webOS 25" width="950">
+  <img src="docs/screenshots/hearthng-tv-real.png" width="90%" alt="Скриншот с реального ТВ LG OLED 65M59LA webOS 25" />
+  <br>
+  <i>Живой снимок экрана с LG OLED 65M59LA (webOS 25) с активными индикаторами HDMI для Switch 2 и PS5</i>
 </p>
 
 ---
 
-## Внешний вид и варианты оформления
+## 📸 Внешний вид и варианты оформления
 
 HearthNG легко настраивается под любой вкус:
 
-| Минималистичный OLED Black | Живые обои и градиенты |
-|:---:|:---:|
-| ![OLED Black Minimal](docs/screenshots/ru/dark-mono.png) | ![Aurora Wallpaper](docs/screenshots/ru/wallpaper.png) |
-| **Чистый #000 и монохромные значки** | **25 встроенных фото, слайдшоу с USB, градиенты** |
-
-| Тихий режим (только часы и дата) | Панель недавних приложений |
-|:---:|:---:|
-| ![Quiet Mode](docs/screenshots/ru/quiet-mode.png) | ![Recent Apps](docs/screenshots/ru/recents.png) |
-| **Скрытие плиток при бездействии для защиты OLED** | **Быстрое переключение с кнопкой «Закрыть все»** |
+<table align="center" width="100%">
+  <tr>
+    <td width="50%" align="center"><b>Минималистичный OLED Black</b></td>
+    <td width="50%" align="center"><b>Живые обои и градиенты</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/ru/dark-mono.png" width="100%" alt="OLED Black Minimal" /></td>
+    <td align="center"><img src="docs/screenshots/ru/wallpaper.png" width="100%" alt="Aurora Wallpaper" /></td>
+  </tr>
+  <tr>
+    <td align="center"><i>Чистый #000 и монохромные значки</i></td>
+    <td align="center"><i>25 встроенных фото, слайдшоу с USB, градиенты</i></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><b>Тихий режим (только часы и дата)</b></td>
+    <td width="50%" align="center"><b>Панель недавних приложений</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/ru/quiet-mode.png" width="100%" alt="Quiet Mode" /></td>
+    <td align="center"><img src="docs/screenshots/ru/recents.png" width="100%" alt="Recent Apps" /></td>
+  </tr>
+  <tr>
+    <td align="center"><i>Скрытие плиток при бездействии для защиты OLED</i></td>
+    <td align="center"><i>Быстрое переключение с кнопкой «Закрыть все»</i></td>
+  </tr>
+</table>
 
 ---
 
-## Меню настроек и управление
+## 🎛️ Меню настроек и управление
 
 Все параметры удобно настраиваются прямо с пульта ДУ:
 
-| Управление приложениями и входами | Внешний вид, темы и шрифты |
-|:---:|:---:|
-| ![Settings Apps](docs/screenshots/ru/settings-apps.png) | ![Settings Look](docs/screenshots/ru/settings-look.png) |
-| **Сортировка, скрытие, избранное, переименование** | **Темы, форма плиток, отступы, шрифты часов** |
-
-| Виджет часов и погоды | Системные опции и Root |
-|:---:|:---:|
-| ![Settings Widget](docs/screenshots/ru/settings-widget.png) | ![Settings System](docs/screenshots/ru/settings-system-expanded.png) |
-| **Формат времени, тень, прогноз погоды онлайн** | **Замена LG Home, блокировка обновлений, автозапуск** |
+<table align="center" width="100%">
+  <tr>
+    <td width="50%" align="center"><b>Управление приложениями и входами</b></td>
+    <td width="50%" align="center"><b>Внешний вид, темы и шрифты</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/ru/settings-apps.png" width="100%" alt="Settings Apps" /></td>
+    <td align="center"><img src="docs/screenshots/ru/settings-look.png" width="100%" alt="Settings Look" /></td>
+  </tr>
+  <tr>
+    <td align="center"><i>Сортировка, скрытие, избранное, переименование</i></td>
+    <td align="center"><i>Темы, форма плиток, отступы, шрифты часов</i></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><b>Виджет часов и погоды</b></td>
+    <td width="50%" align="center"><b>Системные опции и Root</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/ru/settings-widget.png" width="100%" alt="Settings Widget" /></td>
+    <td align="center"><img src="docs/screenshots/ru/settings-system-expanded.png" width="100%" alt="Settings System" /></td>
+  </tr>
+  <tr>
+    <td align="center"><i>Формат времени, тень, прогноз погоды онлайн</i></td>
+    <td align="center"><i>Замена LG Home, блокировка обновлений, автозапуск</i></td>
+  </tr>
+</table>
 
 ---
 
-## Таблица совместимости
+## 🧩 Таблица совместимости
 
 HearthNG поддерживает всю линейку webOS от ранних моделей до новейших флагманов:
 
@@ -135,11 +177,11 @@ HearthNG поддерживает всю линейку webOS от ранних 
 
 ---
 
-## Установка
+## 🚀 Установка на телевизор
 
-### Способ 1: webOS Dev Manager (Рекомендуется)
+### Способ 1: webOS Dev Manager (рекомендуется)
 1. Скачайте свежий пакет `com.hearthng.launcher_1.0.0_all.ipk` со страницы [Релизов](https://github.com/emoorpheus/HearthNG/releases/latest).
-2. Запустите **webOS Dev Manager** на ПК или Mac.
+2. Запустите [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) на ПК или Mac.
 3. Нажмите кнопку **Install**, выберите `.ipk` файл и дождитесь завершения установки.
 
 ### Способ 2: Через консоль по SSH
@@ -157,7 +199,7 @@ luna-send -w 60000 -i luna://com.webos.appInstallService/dev/install \
 
 ---
 
-## Аварийное восстановление (SSH)
+## 🛟 Аварийное восстановление (SSH)
 
 Если после экспериментов с перехватом экрана что-то пошло не так, вы всегда можете мгновенно вернуть стандартное поведение ТВ по SSH:
 
@@ -171,7 +213,30 @@ sh /media/developer/launcher-homehook/stop.sh resume
 
 ---
 
-## Сборка из исходного кода
+## 🎮 Если пульт перестал отвечать
+
+Если пульт перестал отвечать, восстанавливайте работу пошагово. Переходите к следующему шагу, только если предыдущий не помог.
+
+1. **Перезагрузите ТВ.** Отключите телевизор от розетки на 30 секунд, затем включите снова.
+2. **Удалите стартовые ссылки.** Подключитесь к ТВ как `root` и выполните по очереди эти две команды:
+
+```bash
+sh /media/developer/launcher-remap/apply.sh off
+rm -f /var/lib/webosbrew/init.d/47-launcher-remap /var/lib/webosbrew/init.d/48-launcher-homehook /var/lib/webosbrew/init.d/49-launcher-homekey
+```
+
+3. **Только если вы также используете приложение Input Hook:**
+
+```bash
+rm -f /var/lib/webosbrew/init.d/inputhook
+rm -f /home/root/.config/lginputhook/keybinds.json
+```
+
+Затем снова перезагрузите телевизор.
+
+---
+
+## 🛠️ Сборка из исходного кода
 
 ```bash
 # Клонирование репозитория
@@ -198,12 +263,9 @@ npm run package
 
 ---
 
-## Авторы и благодарности
+## 📜 Авторы, благодарности и лицензия
 
 - **Автор HearthNG**: [emoorpheus](https://github.com/emoorpheus) — архитектура Next-Gen, фикс состояния гонки webOS 24/25 (`18-ng5`), светодиодный индикатор активного видеосигнала HDMI, блокировка обновлений LG, калибровка чистого OLED Black, полная русская локализация.
 - **Оригинальный проект Hearth**: [rudra-avatar](https://github.com/rudra-avatar/Hearth) и контрибьюторы апстрима.
 - **Основа**: Исторически основано на `partridgeworks/webos-launcher`.
-
-## Лицензия
-
-Распространяется под свободной лицензией **MIT License**. Подробности в файле [`LICENSE`](LICENSE).
+- Распространяется под свободной лицензией **MIT License**. Подробности в файле [LICENSE](LICENSE).
