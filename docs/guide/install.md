@@ -1,6 +1,6 @@
 # Step 3: Install HearthNG
 
-Pick **one** way. HearthNG has no Homebrew Channel repository and no releases page yet: its install file `com.hearthng.launcher_1.0.0_all.ipk` comes from the HearthNG author or from your own build. Use way B (Developer Mode is enough) or way C (rooted). Way A installs the original Hearth (`tld.my.customlauncher`), not HearthNG.
+Pick **one** way. HearthNG has no Homebrew Channel repository. Its install file `com.hearthng.launcher_<version>_all.ipk` is attached to each release on the [Releases page](https://github.com/emoorpheus/HearthNG/releases/latest), or you can build it yourself. Use way B (Developer Mode is enough) or way C (rooted). Way A installs the original Hearth (`tld.my.customlauncher`), not HearthNG.
 
 ## A) Hearth through the Homebrew Channel (not HearthNG)
 
@@ -18,7 +18,7 @@ Pick **one** way. HearthNG has no Homebrew Channel repository and no releases pa
 webOS Dev Manager is a free helper that talks to the TV from a computer or an Android phone.
 
 1. Get it: the computer app from <https://github.com/webosbrew/dev-manager-desktop> (Releases page, for Windows, Mac and Linux), or on Android the app **webOS Dev Manager** from Google Play. There is no iPhone version that we know of.
-2. Put the file `com.hearthng.launcher_1.0.0_all.ipk` on the computer or the phone (on a phone, *Downloads*).
+2. Put the file `com.hearthng.launcher_<version>_all.ipk` on the computer or the phone (on a phone, *Downloads*).
 3. Open Dev Manager, choose **Add device**, type the TV's **IP address** (the Developer Mode app shows it) and follow the prompts. **Dev Mode Status** and **Key Server** must be on.
 4. The TV now shows in the list. Open its **Apps** page, press **Install** and pick the file.
 5. Open **HearthNG** from the TV's app list.

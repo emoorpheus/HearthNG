@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guide for coding agents (and people) working on **HearthNG**: a home screen launcher for LG webOS TVs, a fork of
-[Hearth for WebOS](https://github.com/rudra-avatar/Hearth) 2.1.3. Author of the fork: emoorpheus. Licence: MIT
+[Hearth for WebOS](https://github.com/rudra-avatar/Hearth) 2.2.0. Author of the fork: emoorpheus. Licence: MIT
 (`LICENSE` keeps the webos-launcher, rudra-avatar and emoorpheus notices; keep all three).
 
 ## What is where

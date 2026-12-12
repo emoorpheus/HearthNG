@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/emoorpheus/HearthNG/releases/latest"><img src="https://img.shields.io/badge/релиз-v1.0.5-10B981.svg?style=flat-square" alt="Последний релиз" /></a>
+  <a href="https://github.com/emoorpheus/HearthNG/releases/latest"><img src="https://img.shields.io/github/v/release/emoorpheus/HearthNG?style=flat-square&color=10B981" alt="Последний релиз" /></a>
   <img src="https://img.shields.io/badge/webOS-3.x%20--%2025%2B-brightgreen.svg?style=flat-square" alt="Поддерживаемые webOS" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/лицензия-MIT-blue.svg?style=flat-square" alt="Лицензия" /></a>
   <img src="https://img.shields.io/badge/язык-Русский%20%7C%20English-orange.svg?style=flat-square" alt="Языки" />
@@ -38,10 +38,10 @@
 
 ## ✨ Ключевые особенности и инновации
 
-### 1. Устранение состояния гонки при старте webOS 24/25 (`Помощник 18-ng5`)
+### 1. Устранение состояния гонки при старте webOS 24/25 (`Помощник 18-ng8`)
 В современных версиях webOS (webOS 24 и 25 на линейках OLED C4, G4, M5 и др.) стандартный LG Home был перенесён в изолированный фоновый Flutter-процесс (`flutter-client -i com.webos.app.home`). На оригинальном Hearth это вызывало критический баг: при включении ТВ и немедленном запуске приложения системный демон SAM (`LAUNCH_LASTAPP`) в фоне вызывал LG Home, который затем принудительно перекрывал активное приложение пользователя и аварийно закрывал его.
 
-В HearthNG реализована новая архитектура **Помощника 18-ng5**:
+В HearthNG реализована новая архитектура **Помощника 18-ng8**:
 - **`boot_freeze_monitor`**: Замораживает процесс `flutter-client` точечным сигналом `SIGSTOP` на этапе ранней загрузки ТВ до полной стабилизации системы.
 - **`collision recovery`**: Непрерывно отслеживает фокус окон и мгновенно восстанавливает пользовательское приложение на передний план, если LG Home попытался перехватить экран.
 - **Адаптивный опрос `empty_counts`**: Снижает нагрузку на процессор до нуля в режиме ожидания.
@@ -168,10 +168,13 @@ HearthNG поддерживает всю линейку webOS от ранних 
 
 | Платформа | Модели ТВ | Лаунчер | Замена LG Home | Индикатор HDMI | Блокировка OTA |
 |---|---|:---:|:---:|:---:|:---:|
-| **webOS 24 / 25+** | LG OLED B4, C4, G4, M4, B5, C5, G5, M5 | :white_check_mark: | :white_check_mark: *(Helper 18-ng5)* | :white_check_mark: | :white_check_mark: |
+| **webOS 24 / 25+** | LG OLED B4, C4, G4, M4, B5, C5, G5, M5 | :white_check_mark: | :white_check_mark: *(Helper 18-ng8)* | :white_check_mark: | :white_check_mark: |
 | **webOS 22 / 23** | LG OLED C2, G2, C3, G3, линейка QNED | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: |
 | **webOS 5.x / 6.x** | LG OLED CX, GX, C1, G1 (2020–2021) | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: |
 | **webOS 3.x / 4.x** | Старые модели webOS (Chromium 38/53) | :white_check_mark: *(ES5 полифил)* | :white_check_mark: *(SAM/bootd)* | :white_check_mark: | :white_check_mark: |
+
+> [!NOTE]
+> Таблица показывает, что поддерживается по замыслу кода. Сам HearthNG проверен **только на одном ТВ** (LG OLED65M59LA, webOS 25); отчёты по другим моделям относятся к исходному проекту Hearth, см. [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 *Примечание: Базовый функционал лаунчера работает абсолютно на всех ТВ (включая телевизоры без root через режим разработчика Developer Mode). Системные функции перехвата кнопки Home, автозапуска и блокировки обновлений требуют root-прав через Homebrew Channel.*
 
@@ -180,7 +183,7 @@ HearthNG поддерживает всю линейку webOS от ранних 
 ## 🚀 Установка на телевизор
 
 ### Способ 1: webOS Dev Manager (рекомендуется)
-1. Скачайте свежий пакет `com.hearthng.launcher_1.0.0_all.ipk` со страницы [Релизов](https://github.com/emoorpheus/HearthNG/releases/latest).
+1. Скачайте свежий пакет `com.hearthng.launcher_<version>_all.ipk` со страницы [Релизов](https://github.com/emoorpheus/HearthNG/releases/latest).
 2. Запустите [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) на ПК или Mac.
 3. Нажмите кнопку **Install**, выберите `.ipk` файл и дождитесь завершения установки.
 
@@ -189,12 +192,12 @@ HearthNG поддерживает всю линейку webOS от ранних 
 
 ```bash
 # Копируем пакет на телевизор
-scp com.hearthng.launcher_1.0.0_all.ipk root@<IP_ТЕЛЕВИЗОРА>:/tmp/
+scp com.hearthng.launcher_<version>_all.ipk root@<IP_ТЕЛЕВИЗОРА>:/tmp/
 
 # Подключаемся по SSH и выполняем установку через системный сервис
 ssh root@<IP_ТЕЛЕВИЗОРА>
 luna-send -w 60000 -i luna://com.webos.appInstallService/dev/install \
-  '{"id":"com.ares.defaultName","ipkUrl":"/tmp/com.hearthng.launcher_1.0.0_all.ipk","subscribe":true}'
+  '{"id":"com.ares.defaultName","ipkUrl":"/tmp/com.hearthng.launcher_<version>_all.ipk","subscribe":true}'
 ```
 
 ---
@@ -249,7 +252,7 @@ npm install
 # Запуск локального dev-сервера с mock-окружением
 npm run dev
 
-# Прогон полного набора тестов (70 тест-сьютов)
+# Прогон полного набора тестов (см. scripts/test-*)
 npm test
 
 # Сборка production-билда и упаковка IPK
@@ -257,9 +260,9 @@ npm run build
 npm run package
 ```
 
-Собранные готовые пакеты появятся в корневой папке проекта:
-- `com.hearthng.launcher_1.0.0_all.ipk`
-- `com.hearthng.toast_1.0.0_all.ipk`
+Готовые пакеты появятся в `build/` (лаунчер) и `build/toast/` (уведомления):
+- `com.hearthng.launcher_<version>_all.ipk`
+- `com.hearthng.toast_<version>_all.ipk`
 
 ---
 

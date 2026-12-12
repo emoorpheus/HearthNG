@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/emoorpheus/HearthNG/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.5-10B981.svg?style=flat-square" alt="Latest Release" /></a>
+  <a href="https://github.com/emoorpheus/HearthNG/releases/latest"><img src="https://img.shields.io/github/v/release/emoorpheus/HearthNG?style=flat-square&color=10B981" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/webOS-3.x%20--%2025%2B-brightgreen.svg?style=flat-square" alt="Supported webOS" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square" alt="License" /></a>
   <img src="https://img.shields.io/badge/lang-English%20%7C%20Русский-orange.svg?style=flat-square" alt="Languages" />
@@ -38,10 +38,10 @@ Where stock LG Home bombards you with sponsored banners, auto-playing video teas
 
 ## ✨ Key Innovations
 
-### 1. webOS 24/25 Boot Race Condition Elimination (`Helper 18-ng5`)
+### 1. webOS 24/25 Boot Race Condition Elimination (`Helper 18-ng8`)
 On modern LG webOS versions (webOS 24 and 25, such as OLED C4, G4, and M5 series), LG Home was converted into an isolated background Flutter process (`flutter-client -i com.webos.app.home`). On stock launchers, a severe race condition occurred: if you turned on the TV and immediately opened an app or switched inputs, LG SAM (`LAUNCH_LASTAPP`) spawned LG Home in the background, which then violently popped up over your active app and terminated it.
 
-HearthNG introduces the **Helper 18-ng5** architecture:
+HearthNG introduces the **Helper 18-ng8** architecture:
 - **`boot_freeze_monitor`**: Freezes `flutter-client` with a targeted `SIGSTOP` signal during boot until the system completely settles.
 - **`collision recovery`**: Continuously monitors window focus and instantly recovers your foreground app if LG Home attempts to steal focus.
 - **Adaptive `empty_counts` polling**: Reduces CPU overhead to virtually zero during idle.
@@ -168,10 +168,13 @@ HearthNG supports all LG webOS versions from legacy platforms up to latest model
 
 | Platform | Target TVs | Core Launcher | Replace LG Home | Active HDMI LED | Update Blocker |
 |---|---|:---:|:---:|:---:|:---:|
-| **webOS 24 / 25+** | LG OLED B4, C4, G4, M4, B5, C5, G5, M5 | :white_check_mark: | :white_check_mark: *(Helper 18-ng5)* | :white_check_mark: | :white_check_mark: |
+| **webOS 24 / 25+** | LG OLED B4, C4, G4, M4, B5, C5, G5, M5 | :white_check_mark: | :white_check_mark: *(Helper 18-ng8)* | :white_check_mark: | :white_check_mark: |
 | **webOS 22 / 23** | LG OLED C2, G2, C3, G3, QNED series | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: |
 | **webOS 5.x / 6.x** | LG OLED CX, GX, C1, G1 (2020–2021) | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: |
 | **webOS 3.x / 4.x** | Legacy webOS models (Chromium 38/53) | :white_check_mark: *(ES5 polyfill)* | :white_check_mark: *(SAM/bootd)* | :white_check_mark: | :white_check_mark: |
+
+> [!NOTE]
+> The table shows what the code supports by design. HearthNG itself has been tested on **one TV only** (LG OLED65M59LA, webOS 25); reports for other models come from the upstream Hearth project, see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 *Note: Core launcher functionality works on all TVs (even unrooted via webOS Developer Mode). System-level hooks (replacing LG Home, blocking updates, power-on app) require root privileges via Homebrew Channel.*
 
@@ -180,7 +183,7 @@ HearthNG supports all LG webOS versions from legacy platforms up to latest model
 ## 🚀 Installation
 
 ### Method 1: webOS Dev Manager (Recommended GUI)
-1. Download the latest `com.hearthng.launcher_1.0.0_all.ipk` from [Releases](https://github.com/emoorpheus/HearthNG/releases/latest).
+1. Download the latest `com.hearthng.launcher_<version>_all.ipk` from [Releases](https://github.com/emoorpheus/HearthNG/releases/latest).
 2. Open [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) on your PC/Mac.
 3. Click **Install**, choose the `.ipk` file, and wait for confirmation.
 
@@ -189,12 +192,12 @@ On a rooted TV or via Developer Mode:
 
 ```bash
 # Copy package to TV
-scp com.hearthng.launcher_1.0.0_all.ipk root@<TV_IP>:/tmp/
+scp com.hearthng.launcher_<version>_all.ipk root@<TV_IP>:/tmp/
 
 # SSH into TV and install
 ssh root@<TV_IP>
 luna-send -w 60000 -i luna://com.webos.appInstallService/dev/install \
-  '{"id":"com.ares.defaultName","ipkUrl":"/tmp/com.hearthng.launcher_1.0.0_all.ipk","subscribe":true}'
+  '{"id":"com.ares.defaultName","ipkUrl":"/tmp/com.hearthng.launcher_<version>_all.ipk","subscribe":true}'
 ```
 
 ---
@@ -249,7 +252,7 @@ npm install
 # Run development server with mock environment
 npm run dev
 
-# Run comprehensive test suite (70 test files)
+# Run the full test suite (see scripts/test-*)
 npm test
 
 # Build production bundle and package IPK
@@ -257,9 +260,9 @@ npm run build
 npm run package
 ```
 
-Built packages will be generated in the root directory:
-- `com.hearthng.launcher_1.0.0_all.ipk`
-- `com.hearthng.toast_1.0.0_all.ipk`
+Built packages are written to `build/` (launcher) and `build/toast/` (notifications):
+- `com.hearthng.launcher_<version>_all.ipk`
+- `com.hearthng.toast_<version>_all.ipk`
 
 ---
 
