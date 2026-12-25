@@ -1,5 +1,6 @@
 // Tests for toast/ (com.hearthng.toast, HearthNG's own notifications): appinfo.json, and toast.js run against a fake
-// PalmSystem with fake timers (the window type and focus calls, the times, relaunch, close).   Run: npm test
+// PalmSystem with fake timers (the window type and focus calls, the times, idle auto-close without PalmSystem.hide(),
+// visibilitychange close guard, relaunch, dedupe, close).   Run: npm test
 import {readFileSync} from 'fs';
 import vm from 'vm';
 
@@ -26,10 +27,11 @@ function run (launchParams) {
   const calls = [];
   let now = 0; let timers = []; let nextId = 1;
   const box = {textContent: '', className: 'toast'};
+  let clearCount = 0;
   const win = {
     closed: 0,
     setTimeout: (fn, ms) => { const id = nextId++; timers.push({id, at: now + ms, fn}); return id; },
-    clearTimeout: (id) => { timers = timers.filter((t) => t.id !== id); },
+    clearTimeout: (id) => { if (id !== undefined) clearCount++; timers = timers.filter((t) => t.id !== id); },
     close: () => { win.closed++; calls.push('close@' + now); },
     location: {search: ''}
   };
@@ -38,12 +40,17 @@ function run (launchParams) {
     setWindowProperty: (k, v) => calls.push(`prop ${k}=${v}@${now}`),
     setInputRegion: (r) => calls.push(`region ${JSON.stringify(r)}@${now}`),
     setKeyMask: (m) => calls.push(`keymask ${m.join(',')}@${now}`),
-    activate: () => calls.push('activate@' + now)
+    activate: () => calls.push('activate@' + now),
+    hide: () => calls.push('hide@' + now)
   };
   const listeners = {};
-  const doc = {getElementById: () => box, addEventListener: (n, fn) => { listeners[n] = fn; }};
+  const doc = {
+    hidden: false,
+    getElementById: () => box,
+    addEventListener: (n, fn) => { listeners[n] = fn; }
+  };
   win.window = win; win.document = doc;
-  vm.runInNewContext(src, Object.assign(win, {document: doc, JSON, Number, Math, String}));
+  vm.runInNewContext(src, Object.assign(win, {document: doc, JSON, Number, Math, String, Date}));
   const advance = (ms) => {
     const end = now + ms;
     for (;;) {
@@ -55,7 +62,9 @@ function run (launchParams) {
     now = end;
   };
   const relaunch = (p) => { win.PalmSystem.launchParams = JSON.stringify(p); return win.webOSRelaunch(); };
-  return {calls, box, win, advance, relaunch, now: () => now};
+  const fireDocRelaunch = (p) => { if (listeners.webOSRelaunch) listeners.webOSRelaunch({detail: p}); };
+  const setHidden = (h) => { doc.hidden = h; if (listeners.visibilitychange) listeners.visibilitychange(); };
+  return {calls, box, win, advance, relaunch, fireDocRelaunch, setHidden, now: () => now, timers: () => timers.length, clearCount: () => clearCount};
 }
 
 let r = run({text: 'Домашний экран загружается…', ms: 2000});
@@ -70,39 +79,102 @@ eq([r.win.closed, r.box.className.indexOf('toast--show') !== -1], [0, true], '30
 r.advance(40);
 eq(r.box.className.indexOf('toast--show'), -1, '3100 ms: it fades out');
 r.advance(150);
-eq(r.win.closed, 1, '3250 ms: the window closes itself (1100 + 2000 ms + 150 ms fade)');
-eq(r.calls.filter((c) => c.indexOf('activate') === 0).length, 1, 'activate() only once');
+eq([r.win.closed, r.box.textContent, r.calls.filter((c) => c.indexOf('hide@') === 0).length], [0, '', 0],
+  '3250 ms: enters transparent idle state without PalmSystem.hide() (avoids WAM timer freeze)');
+eq(r.calls.filter((c) => c.indexOf('activate') === 0).length, 1, 'activate() only once on initial show');
 
+// Relaunch during 15s idle window: displays instantly without activate() and without appearMs
+r.advance(3000);
+r.relaunch({params: {text: 'Again', ms: 1000}});
+eq(r.box.textContent, 'Again', 'relaunch while idle: shows new text');
+eq(r.calls.filter((c) => c.indexOf('activate') === 0).length, 1, 'relaunch while idle: no second activate() (zero focus steal)');
+eq(r.box.className.indexOf('toast--show'), -1, 'relaunch while idle: starts without toast--show before 20 ms fade-in');
+r.advance(20);
+eq(r.box.className.indexOf('toast--show') !== -1, true, 'relaunch while idle: fades in after 20 ms');
+r.advance(1129); // 1149 ms since relaunch
+eq(r.box.textContent, 'Again', 'relaunch while idle: still visible at 1000+149 ms (no appearMs)');
+r.advance(1);
+eq([r.box.textContent, r.box.className.indexOf('toast--show'), r.win.closed], ['', -1, 0], 'relaunch while idle: clears into idle at 1000+150 ms');
+r.advance(14999);
+eq(r.win.closed, 0, 'relaunch while idle: stays open at 14999 ms idle');
+r.advance(1);
+eq(r.win.closed, 1, 'relaunch while idle: auto-closes after 15000 ms idle');
+
+// Normal 15s idle auto-close without relaunch
+r = run({text: 'IdleTest', ms: 1000, appearMs: 0});
+r.advance(1150);
+eq([r.box.textContent, r.calls.filter((c) => c.indexOf('hide@') === 0).length, r.win.closed], ['', 0, 0], 'idle test: clears at 1150 ms without PalmSystem.hide()');
+r.advance(14999);
+eq(r.win.closed, 0, 'idle test: still alive at 14999 ms after clear');
+r.advance(1);
+eq(r.win.closed, 1, 'idle test: auto-closes at 15000 ms after clear');
+
+// visibilitychange while idle and hidden closes immediately so standby cannot freeze the timer
+r = run({text: 'VisTest', ms: 1000, appearMs: 0});
+r.advance(1150);
+r.setHidden(true);
+eq(r.win.closed, 1, 'visibilitychange: closes immediately when hidden while idle');
+
+// visibilitychange while visible does not close mid-toast
+r = run({text: 'VisActive', ms: 2000, appearMs: 0});
+r.advance(100);
+r.setHidden(true);
+eq(r.win.closed, 0, 'visibilitychange: does not close while toast is actively showing');
+
+// Empty {} or warm:true on cold launch closes immediately without activating
+r = run({});
+eq([r.win.closed, r.calls.filter((c) => c.indexOf('activate') === 0).length], [1, 0], 'no text: closes at once, never activated');
+r = run({warm: true});
+eq([r.win.closed, r.calls.filter((c) => c.indexOf('activate') === 0).length, r.calls.filter((c) => c.indexOf('hide@') === 0).length], [1, 0, 0], 'dead warm:true without text: closes at once without activate or hide');
+
+// Empty {} relaunch while visible: cancels timers and enters idle (closes after 15s)
+r = run({text: 'Shown', ms: 5000, appearMs: 0});
+r.advance(100);
+r.relaunch({});
+eq([r.box.className.indexOf('toast--show'), r.box.textContent, r.calls.filter((c) => c.indexOf('hide@') === 0).length, r.win.closed], [-1, '', 0, 0], 'empty {} relaunch while visible: cancels timers and enters idle');
+r.advance(15000);
+eq(r.win.closed, 1, 'empty {} relaunch while visible: auto-closes after 15000 ms idle');
+
+// Relaunch deduplication: window.webOSRelaunch and document webOSRelaunch event with same payload trigger show() once
+r = run({text: 'Init', ms: 1000, appearMs: 0});
+r.advance(1150);
+r.relaunch({text: 'Dup', ms: 1000});
+const clearsAfterFirst = r.clearCount();
+r.fireDocRelaunch({params: {text: 'Dup', ms: 1000}});
+eq(r.clearCount(), clearsAfterFirst, 'dedup: window.webOSRelaunch + document webOSRelaunch trigger show() only once');
+r.advance(100);
+r.fireDocRelaunch({text: 'Other', ms: 1000});
+eq(r.box.textContent, 'Other', 'dedup: different payload on document event is still processed');
+
+// Relaunch while visible resets timer and does not call activate() again
 r = run({text: 'A', ms: 2000});
 r.advance(1500);
 eq(r.relaunch({params: {text: 'B', ms: 1000}}), true, 'relaunch is handled (webOSRelaunch returns true)');
 eq(r.box.textContent, 'B', 'relaunch: the new text');
 r.advance(900);
-eq(r.win.closed, 0, 'relaunch: the time starts again (still there 900 ms later)');
+eq(r.box.textContent, 'B', 'relaunch while visible: still visible 900 ms later');
 r.advance(300);
-eq(r.win.closed, 1, 'relaunch: closed 1000 + 150 ms after the relaunch');
-eq(r.calls.filter((c) => c.indexOf('activate') === 0).length, 1, 'relaunch: no second activate() (it would take the focus)');
+eq([r.box.textContent, r.win.closed], ['', 0], 'relaunch while visible: clears to idle 1000 + 150 ms after relaunch');
+eq(r.calls.filter((c) => c.indexOf('activate') === 0).length, 1, 'relaunch while visible: no second activate()');
 
-r = run({});
-eq([r.win.closed, r.calls.filter((c) => c.indexOf('activate') === 0).length], [1, 0], 'no text: closes at once, never activated');
 r = run({text: 'x', ms: 99999});
 r.advance(3249);
-eq(r.win.closed, 0, 'ms out of range (99999): the default 2000 ms');
+eq(r.box.textContent, 'x', 'ms out of range (99999): still visible at 3249 ms (default 2000 ms)');
 r.advance(1);
-eq(r.win.closed, 1, 'ms out of range: closed at 3250 ms');
+eq(r.box.textContent, '', 'ms out of range: cleared to idle at 3250 ms');
 r = run({text: 'x', ms: 'abc'});
 r.advance(3250);
-eq(r.win.closed, 1, 'ms not a number: the default 2000 ms');
+eq(r.box.textContent, '', 'ms not a number: cleared to idle at 3250 ms');
 r = run({text: 'x', ms: 1000, appearMs: 0});
 r.advance(1149);
-eq(r.win.closed, 0, 'appearMs 0: no time for the window to come up');
+eq(r.box.textContent, 'x', 'appearMs 0: still visible at 1149 ms');
 r.advance(1);
-eq(r.win.closed, 1, 'appearMs 0: closed at 1000 + 150 ms');
+eq(r.box.textContent, '', 'appearMs 0: cleared to idle at 1150 ms');
 r = run({text: 'x', ms: 1000, appearMs: 9999});
 r.advance(2249);
-eq(r.win.closed, 0, 'appearMs out of range (9999): the default 1100 ms');
+eq(r.box.textContent, 'x', 'appearMs out of range (9999): still visible at 2249 ms (default 1100 ms)');
 r.advance(1);
-eq(r.win.closed, 1, 'appearMs out of range: closed at 1100 + 1000 + 150 ms');
+eq(r.box.textContent, '', 'appearMs out of range: cleared to idle at 2250 ms');
 r = run({text: 'x'});
 r.relaunch({close: true});
 eq(r.win.closed, 1, '{"close":true}: closes at once');

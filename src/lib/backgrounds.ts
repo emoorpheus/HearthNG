@@ -90,9 +90,18 @@ export function photoUrl (index: number): string {
 let early = -1;
 let earlyImage: HTMLImageElement | null = null;
 
+function releaseEarlyImage (): void {
+	if (!earlyImage) return;
+	earlyImage.onload = null;
+	earlyImage.onerror = null;
+	earlyImage.src = '';
+	earlyImage = null;
+}
+
 /** P54: with the photo slideshow on, picks its first photo and starts loading it before the first draw (main.tsx), so it is
  *  already on its way when `PhotoShow` asks for it (same address, so the browser reuses the request). */
 export function startEarlyPhoto (background: string, wallpaperMode: string): void {
+	releaseEarlyImage();
 	if (background !== PHOTO_SHOW || wallpaperMode !== 'gradient' || typeof Image === 'undefined') return;
 	early = Math.floor(Math.random() * PHOTO_IDS.length);
 	earlyImage = new Image();
@@ -103,6 +112,7 @@ export function startEarlyPhoto (background: string, wallpaperMode: string): voi
 export function takeEarlyPhoto (): number {
 	const i = early;
 	early = -1;
+	releaseEarlyImage();
 	return i;
 }
 
@@ -123,23 +133,66 @@ function imageUrl (path: string): string {
 // and never wipes. Now the photo is read whole first (this Image is kept so the file stays in memory) and set as the
 // background only when it is complete; until then the theme gradient shows. `builtIn` is false while an own picture is used.
 let photoHold: HTMLImageElement | null = null;
+let pendingPhoto: HTMLImageElement | null = null;
 let heldUrl = '';
 let photoSeq = 0;
+
+function releasePendingPhoto (): void {
+	if (!pendingPhoto) return;
+	pendingPhoto.onload = null;
+	pendingPhoto.onerror = null;
+	pendingPhoto.src = '';
+	pendingPhoto = null;
+}
+
+function releasePhotoHold (): void {
+	if (photoHold) {
+		photoHold.onload = null;
+		photoHold.onerror = null;
+		photoHold.src = '';
+		photoHold = null;
+	}
+	heldUrl = '';
+}
+
+export function releaseBackgroundImages (): void {
+	photoSeq++;
+	releaseEarlyImage();
+	releasePendingPhoto();
+	releasePhotoHold();
+}
 
 /** True when the photo is complete and can be painted now; else starts reading it and sets it as background when done. */
 function photoReady (url: string, id: string): boolean {
 	if (photoHold && heldUrl === url && photoHold.complete && photoHold.naturalWidth > 0) { saveBundledCopy(id, url); return true; }
+	releasePendingPhoto();
 	const seq = ++photoSeq;
 	const img = new Image();
+	pendingPhoto = img;
 	img.onload = () => {
-		if (seq !== photoSeq) return;
+		if (pendingPhoto === img) pendingPhoto = null;
+		if (seq !== photoSeq) { img.onload = null; img.onerror = null; img.src = ''; return; }
+		if (photoHold && photoHold !== img) releasePhotoHold();
 		photoHold = img;
 		heldUrl = url;
 		setRootVars({'--wallpaper-image': `url("${url}")`});
 		saveBundledCopy(id, url);
 	};
+	img.onerror = () => {
+		if (pendingPhoto === img) pendingPhoto = null;
+		img.onload = null;
+		img.onerror = null;
+		img.src = '';
+	};
 	img.src = url;
-	if (img.complete && img.naturalWidth > 0) { photoHold = img; heldUrl = url; saveBundledCopy(id, url); return true; }
+	if (img.complete && img.naturalWidth > 0) {
+		if (pendingPhoto === img) pendingPhoto = null;
+		if (photoHold && photoHold !== img) releasePhotoHold();
+		photoHold = img;
+		heldUrl = url;
+		saveBundledCopy(id, url);
+		return true;
+	}
 	return false;
 }
 
@@ -152,9 +205,17 @@ export function applyBackground (id: string, themeColors: {wallpaperStart: strin
 	const black = c.every((x) => /^#0{3}(0{3})?$/.test(x));
 	const noScrim = themeColors.scrimTop !== undefined && Number(themeColors.scrimTop) === 0 && Number(themeColors.scrimMid) === 0 && Number(themeColors.scrimBottom) === 0;
 	const url = builtIn && b && b.image ? imageUrl(b.image) : '';
-	if (!url) { photoSeq++; dropBundledCopy(); }       // a photo still being read must not be set after another choice; the saved copy goes
+	if (!builtIn || id !== PHOTO_SHOW) releaseEarlyImage();
+	if (!url) {
+		photoSeq++;
+		releasePendingPhoto();
+		releasePhotoHold();
+		dropBundledCopy();
+	} else if (heldUrl && heldUrl !== url) {
+		releasePhotoHold();
+	}
 	const copy = url && b ? readBundledCopy(b.id) : null;
-	if (copy) photoSeq++;       // W2d: the saved copy is complete at the first frame (no wipe)
+	if (copy) { photoSeq++; releasePendingPhoto(); releasePhotoHold(); }       // W2d: the saved copy is complete at the first frame (no wipe)
 	setRootVars({
 		'--color-wallpaper-start': c[0], '--color-wallpaper-mid': c[1], '--color-wallpaper-end': c[2],
 		'--wallpaper-image': copy ? `url("${copy}")` : url && b && photoReady(url, b.id) ? `url("${url}")` : 'none',

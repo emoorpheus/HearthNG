@@ -144,4 +144,63 @@ for (const unreadable of [false, true]) {
   }
   eq(new Set(seen).size, photos.length, 'storage failure preserves the in-memory round');
 }
+
+// ---- Wave 1 P0: maxPixels cap (<= 12 MP), blob revocation on error, canvas zeroing, Chromium 38 toBlob fallback ----
+const revoked = [];
+let blobSeq = 0;
+const origCreateObjectURL = URL.createObjectURL;
+const origRevokeObjectURL = URL.revokeObjectURL;
+URL.createObjectURL = (blob) => `blob:test-${++blobSeq}-${blob.size}`;
+URL.revokeObjectURL = (u) => { revoked.push(u); };
+const canvases = [];
+globalThis.window = {
+  PalmServiceBridge: function () {},
+  setTimeout,
+  clearTimeout
+};
+globalThis.document = {
+  createElement: (tag) => {
+    if (tag !== 'canvas') return {};
+    const c = {
+      width: 0, height: 0,
+      getContext: () => ({drawImage: () => {}}),
+      toDataURL: () => 'data:image/jpeg;base64,/9j/4AAQ'
+      // no toBlob: exercises Chromium 38 fallback!
+    };
+    canvases.push(c);
+    return c;
+  }
+};
+// Verify dataUrlToBlob helper works for Chromium 38 fallback
+eq(typeof w.dataUrlToBlob === 'function' && w.dataUrlToBlob('data:image/jpeg;base64,/9j/4AAQ').size > 0, true, 'dataUrlToBlob creates a Blob for Chromium 38 fallback');
+
+// Reject 18 MP (4500x4000) as too-many-pixels (budget lowered to 12 MP) and revoke src blob
+let decodeErr = null;
+const fakeImgs = [];
+globalThis.Image = class {
+  constructor () { this.naturalWidth = 4500; this.naturalHeight = 4000; this.onload = null; this.onerror = null; this._src = ''; fakeImgs.push(this); }
+  get src () { return this._src; }
+  set src (v) { this._src = v; if (v && this.onload) setTimeout(() => this.onload && this.onload(), 0); }
+};
+const bigFile = '/tmp/wp-18mp.jpg';
+writeFileSync(bigFile, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+try {
+  await w.loadPicture(bigFile);
+} catch (e) { decodeErr = e.problem; }
+eq(decodeErr, 'too-many-pixels', '18 MP image is rejected (maxPixels lowered to <= 12 MP)');
+eq(revoked.length >= 1 && revoked[0].indexOf('blob:') === 0, true, 'rejected image revokes its blob: URL');
+eq(fakeImgs[0].src, '', 'rejected image clears img.src');
+
+// Oversized (3840x2160 = 8.3 MP <= 12 MP) with missing canvas.toBlob uses fallback, revokes original blob, zeros canvas
+revoked.length = 0; canvases.length = 0;
+globalThis.Image = class {
+  constructor () { this.naturalWidth = 3840; this.naturalHeight = 2160; this.onload = null; this.onerror = null; this._src = ''; }
+  get src () { return this._src; }
+  set src (v) { this._src = v; if (v && this.onload) setTimeout(() => this.onload && this.onload(), 0); }
+};
+const loaded = await w.loadPicture(bigFile);
+eq([loaded.url.indexOf('blob:') === 0, revoked.length, canvases[0].width, canvases[0].height], [true, 1, 0, 0], 'Chromium 38 fallback creates shrunk blob, revokes original blob, zeros canvas');
+URL.createObjectURL = origCreateObjectURL;
+URL.revokeObjectURL = origRevokeObjectURL;
+
 process.exit(fail ? 1 : 0);

@@ -39,6 +39,7 @@ export function lunaCall<T extends LunaResponse = LunaResponse> (uri: string, pa
 			if (settled) return;
 			settled = true;
 			window.clearTimeout(timer);
+			bridge.onservicecallback = null;
 			try { bridge.cancel && bridge.cancel(); } catch { /* ignore */ }
 			fn();
 		};

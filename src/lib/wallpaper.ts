@@ -303,7 +303,7 @@ export function loadPicture (path: string): Promise<LoadedPicture> {
 		? readFileChunks(path).then((parts) => URL.createObjectURL(new Blob(parts as unknown as BlobPart[], {type: mimeType(path)})))
 		: Promise.resolve(fileUrl(path));        // desktop preview: file:// works there
 	return source.then((url) => decode(url).then(
-		(img) => prepare(url, img),
+		(img) => prepare(url, img).catch((error: Error) => { releasePicture(url); throw error; }),
 		(error: Error) => { releasePicture(url); throw error; }
 	));
 }
@@ -311,6 +311,26 @@ export function loadPicture (path: string): Promise<LoadedPicture> {
 export function releasePicture (url: string): void {
 	if (url.indexOf('blob:') === 0) URL.revokeObjectURL(url);
 }
+
+/** Converts a data URL to a Blob (Chromium 38 fallback where canvas.toBlob is unavailable). */
+export function dataUrlToBlob (dataUrl: string): Blob | null {
+	const comma = dataUrl.indexOf(',');
+	if (comma < 0) return null;
+	const head = dataUrl.slice(0, comma);
+	const mimeMatch = /^data:([^;,]+)/.exec(head);
+	const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+	const bytes = decodeBase64(dataUrl.slice(comma + 1));
+	return new Blob([bytes as unknown as BlobPart], {type: mime});
+}
+
+function zeroCanvas (canvas: HTMLCanvasElement | null): void {
+	if (!canvas) return;
+	canvas.width = 0;
+	canvas.height = 0;
+}
+
+const SAFE_MAX_PIXELS = 12000000;
+const maxPixels = Math.min(WALLPAPER.maxPixels, SAFE_MAX_PIXELS);
 
 /** Draws the picture at screen size for the startup cache, and, when it is huge, shows that
  *  smaller copy instead of the original. */
@@ -327,37 +347,74 @@ function prepare (url: string, img: HTMLImageElement): Promise<LoadedPicture> {
 		context.drawImage(img, 0, 0, size.width, size.height);
 		snapshot = canvas.toDataURL('image/jpeg', 0.82);
 	} catch {
+		zeroCanvas(canvas);
 		canvas = null;
 		snapshot = null;
 	}
-	if (!canvas || !isOversized(img.naturalWidth, img.naturalHeight)) return Promise.resolve({url, snapshot});
+	const oversized = isOversized(img.naturalWidth, img.naturalHeight);
+	img.src = '';
+	if (!canvas || !oversized) {
+		zeroCanvas(canvas);
+		return Promise.resolve({url, snapshot});
+	}
 	const shrunk = canvas;
-	return new Promise<LoadedPicture>((resolve) => {
-		shrunk.toBlob((blob) => {
-			if (!blob) { resolve({url, snapshot}); return; }
-			releasePicture(url);
-			resolve({url: URL.createObjectURL(blob), snapshot});
-		}, 'image/jpeg', 0.9);
-	});
+	const finishBlob = (blob: Blob | null): LoadedPicture => {
+		if (!blob) return {url, snapshot};
+		let nextUrl = '';
+		try {
+			nextUrl = URL.createObjectURL(blob);
+		} catch {
+			return {url, snapshot};
+		}
+		releasePicture(url);
+		return {url: nextUrl, snapshot};
+	};
+	if (typeof shrunk.toBlob === 'function') {
+		return new Promise<LoadedPicture>((resolve) => {
+			try {
+				shrunk.toBlob((blob) => {
+					let result: LoadedPicture;
+					try { result = finishBlob(blob); }
+					finally { zeroCanvas(shrunk); }
+					resolve(result);
+				}, 'image/jpeg', 0.9);
+			} catch {
+				zeroCanvas(shrunk);
+				resolve({url, snapshot});
+			}
+		});
+	}
+	// Chromium 38 fallback when canvas.toBlob is missing.
+	try {
+		const dataUrl = shrunk.toDataURL('image/jpeg', 0.9);
+		zeroCanvas(shrunk);
+		return Promise.resolve(finishBlob(dataUrlToBlob(dataUrl)));
+	} catch {
+		zeroCanvas(shrunk);
+		return Promise.resolve({url, snapshot});
+	}
 }
 
 function decode (url: string): Promise<HTMLImageElement> {
 	return new Promise<HTMLImageElement>((resolve, reject) => {
 		const img = new Image();
-		const timer = window.setTimeout(() => done(() => reject(pictureError('not-a-picture', tt('wallpaper.thePictureTookTooLong')))), WALLPAPER.probeTimeoutMs);
-		const done = (fn: () => void) => {
+		const timer = window.setTimeout(() => done(() => reject(pictureError('not-a-picture', tt('wallpaper.thePictureTookTooLong'))), true), WALLPAPER.probeTimeoutMs);
+		const done = (fn: () => void, clearSrc?: boolean) => {
 			window.clearTimeout(timer);
 			img.onload = null;
 			img.onerror = null;
+			if (clearSrc) img.src = '';
 			fn();
 		};
 		img.onload = () => done(() => {
-			const megapixels = Math.round(img.naturalWidth * img.naturalHeight / 1000000);
-			if (img.naturalWidth * img.naturalHeight > WALLPAPER.maxPixels) {
-				reject(pictureError('too-many-pixels', tt('wallpaper.thatPictureIsMegapixelsMegapixels', {megapixels, v2: WALLPAPER.maxPixels / 1000000})));
+			const pixels = img.naturalWidth * img.naturalHeight;
+			const megapixels = Math.round(pixels / 1000000);
+			if (pixels > maxPixels) {
+				img.src = '';
+				reject(pictureError('too-many-pixels', tt('wallpaper.thatPictureIsMegapixelsMegapixels', {megapixels, v2: maxPixels / 1000000})));
 			} else resolve(img);
 		});
-		img.onerror = () => done(() => reject(pictureError('not-a-picture', tt('wallpaper.theTvCouldnTOpen'))));
+		img.onerror = () => done(() => reject(pictureError('not-a-picture', tt('wallpaper.theTvCouldnTOpen'))), true);
 		img.src = url;
 	});
 }
@@ -395,6 +452,7 @@ export function startEarlyStatic (mode: string, path: string, recursive: boolean
 	// P67: below full strength a black veil of the missing share stands in for the lower opacity (exact on black themes)
 	const share = ((100 - opacity) / 100).toFixed(2);
 	setRootVars({'--wallpaper-image': `url(\"${data}\")`, '--wallpaper-veil': opacity < 100 ? `linear-gradient(rgba(0,0,0,${share}),rgba(0,0,0,${share}))` : 'none'});
+	if (earlyTimer) { window.clearTimeout(earlyTimer); earlyTimer = 0; }
 	earlyTimer = window.setTimeout(endEarlyStatic, 5000);       // never stays if the component does not take over
 }
 
@@ -407,7 +465,7 @@ export function takeEarlyStatic (id: string): string | null {
 /** The component's own layer is drawn: the early picture goes (the same picture is underneath). */
 export function endEarlyStatic (): void {
 	if (!earlyStatic) return;
-	window.clearTimeout(earlyTimer);
+	if (earlyTimer) { window.clearTimeout(earlyTimer); earlyTimer = 0; }
 	earlyStatic = null;
 	setRootVars({'--wallpaper-image': 'none', '--wallpaper-veil': 'none'});
 }

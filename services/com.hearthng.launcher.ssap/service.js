@@ -40,18 +40,24 @@ function frame (op, payload) {
 }
 
 // Opens a websocket to the route t. Handlers: onopen(), onmessage(text), onclose(info). info = {stage, status, code, reason, error}.
+var MAX_WS_BYTES = 2 * 1024 * 1024;
 function wsOpen (t, h) {
-	var sock, closed = false, raw = mk(0), upgraded = false, parts = [];
+	var sock, closed = false, raw = mk(0), upgraded = false, parts = [], partsLen = 0;
 	var key = crypto.randomBytes(16).toString('base64');
 	var req = 'GET / HTTP/1.1\r\nHost: ' + HOST + ':' + t.port + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ' + key +
 		'\r\nSec-WebSocket-Version: 13\r\n' + (t.origin ? 'Origin: ' + t.origin + '\r\n' : '') + '\r\n';
 	function end (info) {
 		if (closed) return;
 		closed = true;
-		try { sock.destroy(); } catch (e) { /* ignore */ }
+		raw = mk(0);
+		parts = [];
+		partsLen = 0;
+		try { if (sock) sock.destroy(); } catch (e) { /* ignore */ }
 		h.onclose(info);
 	}
 	function send (op, payload) {
+		if (closed || !sock || !payload) return;
+		if (Buffer.isBuffer ? !Buffer.isBuffer(payload) : !(payload instanceof Buffer)) return;
 		try { sock.write(frame(op, payload)); } catch (e) { end({stage: 'send', error: text(e)}); }
 	}
 	function frames () {
@@ -60,6 +66,7 @@ function wsOpen (t, h) {
 			var op = raw[0] & 15, fin = (raw[0] & 128) !== 0, masked = (raw[1] & 128) !== 0, len = raw[1] & 127, off = 2, mask = null, body, k;
 			if (len === 126) { if (raw.length < 4) return; len = raw.readUInt16BE(2); off = 4; }
 			else if (len === 127) { if (raw.length < 10) return; len = raw.readUInt32BE(2) * 4294967296 + raw.readUInt32BE(6); off = 10; }
+			if (len > MAX_WS_BYTES) { end({stage: 'socket', error: 'frame too large'}); return; }
 			if (masked) { if (raw.length < off + 4) return; mask = raw.slice(off, off + 4); off += 4; }
 			if (raw.length < off + len) return;
 			body = raw.slice(off, off + len);
@@ -68,12 +75,16 @@ function wsOpen (t, h) {
 			if (op === 8) { end({stage: 'closed', code: body.length >= 2 ? body.readUInt16BE(0) : null, reason: body.length > 2 ? body.slice(2).toString('utf8') : ''}); return; }
 			if (op === 9) { send(10, body); continue; }
 			if (op === 0 || op === 1 || op === 2) {
+				partsLen += body.length;
+				if (partsLen > MAX_WS_BYTES) { end({stage: 'socket', error: 'message too large'}); return; }
 				parts.push(body);
-				if (fin) { var t8 = Buffer.concat(parts).toString('utf8'); parts = []; h.onmessage(t8); }
+				if (fin) { var t8 = Buffer.concat(parts).toString('utf8'); parts = []; partsLen = 0; h.onmessage(t8); }
 			}
 		}
 	}
 	function onData (chunk) {
+		if (closed) return;
+		if (raw.length + chunk.length > MAX_WS_BYTES) { end({stage: 'socket', error: 'message too large'}); return; }
 		raw = Buffer.concat([raw, chunk]);
 		if (!upgraded) {
 			var s = raw.toString('binary'), i = s.indexOf('\r\n\r\n');
@@ -87,18 +98,21 @@ function wsOpen (t, h) {
 		}
 		frames();
 	}
-	function ready () { sock.write(req); }
+	function ready () { if (closed || !sock) return; try { sock.write(req); } catch (e) { end({stage: 'handshake', error: text(e)}); } }
 	var opts = {host: HOST, port: t.port};
 	try {
 		if (t.tls) { opts.rejectUnauthorized = false; sock = tls.connect(opts, ready); } else { sock = net.connect(opts, ready); }
-	} catch (e) { setTimeout(function () { end({stage: 'socket', error: text(e)}); }, 0); return {send: function () {}, close: function () { closed = true; }}; }
+	} catch (e) { setTimeout(function () { end({stage: 'socket', error: text(e)}); }, 0); return {sendText: function () {}, close: function () { closed = true; }}; }
 	sock.setTimeout(4000, function () { end({stage: 'socket', error: 'timeout'}); });
 	sock.on('data', onData);
 	sock.on('error', function (e) { end({stage: 'socket', error: String((e && e.code) || text(e))}); });
 	sock.on('close', function () { end({stage: 'closed', code: null, reason: 'dropped without a close frame'}); });
 	return {
-		sendText: function (s) { send(1, from(s, 'utf8')); },
-		close: function () { closed = true; try { sock.destroy(); } catch (e) { /* ignore */ } }
+		sendText: function (s) {
+			if (closed || typeof s !== 'string') return;
+			try { send(1, from(s, 'utf8')); } catch (e) { end({stage: 'send', error: text(e)}); }
+		},
+		close: function () { closed = true; raw = mk(0); parts = []; partsLen = 0; try { if (sock) sock.destroy(); } catch (e) { /* ignore */ } }
 	};
 }
 
@@ -151,13 +165,23 @@ function routeOf (p) {
 
 // Keeps the service alive while a call is waiting (the TV may wait for the person to press OK).
 function keeping (fn) {
-	var act = null, released = false;
+	var act = null, released = false, completed = false;
+	function finishActivity () {
+		if (completed || !act) return;
+		completed = true;
+		try { service.activityManager.complete(act, {restart: false}, function () {}); } catch (e) { /* ignore */ }
+	}
 	function release () {
 		if (released) return;
 		released = true;
-		try { if (act) service.activityManager.complete(act, function () {}); } catch (e) { /* ignore */ }
+		finishActivity();
 	}
-	try { service.activityManager.create('hearth-ssap-' + Date.now(), function (a) { act = a; if (released) release(); }); } catch (e) { /* ignore */ }
+	try {
+		service.activityManager.create('hearth-ssap-' + Date.now(), function (a) {
+			act = a;
+			if (released) finishActivity();
+		});
+	} catch (e) { /* ignore */ }
 	fn(release);
 }
 
@@ -237,10 +261,16 @@ service.register('evdev', function (message) {
 	if (!pick.length) info.devices.forEach(function (d) { if (d.readable && pick.length < 2) pick.push(d); });
 	res.watched = pick.map(function (d) { return d.dev + ' ' + d.name; });
 	keeping(function (release) {
+		function closeEntry (entry) {
+			if (entry.closed) return;
+			if (entry.reading) { entry.closeAfterRead = true; return; }
+			entry.closed = true;
+			try { fs.closeSync(entry.fd); } catch (e) { /* ignore */ }
+		}
 		function finish () {
 			if (done) return;
 			done = true;
-			fds.forEach(function (f) { try { fs.closeSync(f); } catch (e) { /* ignore */ } });
+			fds.forEach(closeEntry);
 			release();
 			res.events = events;
 			if (launched) res.launch = launched;
@@ -265,11 +295,15 @@ service.register('evdev', function (message) {
 			fs.open('/dev/input/' + d.dev, 'r', function (err, fd) {
 				var buf = mk(size);
 				if (err) { res.error = text(err); return; }
-				fds.push(fd);
+				var entry = {fd: fd, closed: false, reading: false, closeAfterRead: false};
+				if (done) { closeEntry(entry); return; }
+				fds.push(entry);
 				(function again () {
-					if (done) return;
-					fs.read(fd, buf, 0, size, null, function (e2, n) {
-						if (e2 || n < size || done) return;
+					if (done || entry.closed) return;
+					entry.reading = true;
+					fs.read(entry.fd, buf, 0, size, null, function (e2, n) {
+						entry.reading = false;
+						if (done || entry.closeAfterRead || e2 || n < size) { closeEntry(entry); return; }
 						if (buf.readUInt16LE(size - 8) === 1) onKey(buf.readUInt16LE(size - 6), buf.readInt32LE(size - 4));
 						again();
 					});

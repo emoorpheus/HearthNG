@@ -9,8 +9,14 @@ const lines: string[] = [];
 const all: string[] = [];
 const listeners: Array<(line: string) => void> = [];
 
-/** Called with every new line (used to copy the log to the report file). */
-export function onLog (fn: (line: string) => void): void { listeners.push(fn); }
+/** Called with every new line (used to copy the log to the report file). Returns an unsubscribe function. */
+export function onLog (fn: (line: string) => void): () => void {
+	listeners.push(fn);
+	return () => {
+		const idx = listeners.indexOf(fn);
+		if (idx >= 0) listeners.splice(idx, 1);
+	};
+}
 
 function pad (n: number): string { return n < 10 ? '0' + n : String(n); }
 
@@ -21,7 +27,7 @@ export function log (text: string, now: Date = new Date()): void {
 	all.push(whole);
 	if (all.length > ALL_LINES) all.shift();
 	lines.push(whole.slice(0, MAX_CHARS));
-	listeners.forEach((fn) => fn(whole));
+	listeners.slice().forEach((fn) => fn(whole));
 	if (lines.length > MAX_LINES) lines.shift();
 }
 

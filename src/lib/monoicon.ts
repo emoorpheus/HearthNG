@@ -19,6 +19,18 @@ function hashOf (url: string): string {
 	for (let i = 0; i < url.length; i++) h = ((h * 33) ^ url.charCodeAt(i)) >>> 0;
 	return `${url.length}-${h.toString(16)}`;
 }
+/** Compact deterministic hash (length + djb2 + FNV-1a) so cache/waiting never retain raw base64 data: strings. */
+export function cacheKeyOf (url: string): string {
+	let h1 = 5381;
+	let h2 = 0x811c9dc5;
+	for (let i = 0; i < url.length; i++) {
+		const ch = url.charCodeAt(i);
+		h1 = ((h1 * 33) ^ ch) >>> 0;
+		h2 ^= ch;
+		h2 = (h2 + (h2 << 1) + (h2 << 4) + (h2 << 7) + (h2 << 8) + (h2 << 24)) >>> 0;
+	}
+	return `${url.length}-${h1.toString(16)}-${h2.toString(16)}`;
+}
 function loadStore (): {[hash: string]: string} {
 	if (stored) return stored;
 	stored = {};
@@ -30,20 +42,24 @@ function loadStore (): {[hash: string]: string} {
 	} catch { stored = {}; storedOrder = []; }
 	return stored as {[hash: string]: string};
 }
+function flushStore (): void {
+	if (!saveTimer) return;
+	window.clearTimeout(saveTimer);
+	saveTimer = 0;
+	if (!stored) return;
+	const items = stored;
+	let chars = 0;
+	storedOrder.forEach((h) => { chars += (items[h] || '').length; });
+	while (storedOrder.length > 0 && (chars > STORE_MAX_CHARS || storedOrder.length > STORE_MAX_ENTRIES)) {
+		const old = storedOrder.shift() as string;
+		chars -= (items[old] || '').length;
+		delete items[old];
+	}
+	try { window.localStorage.setItem(STORE_KEY, JSON.stringify({order: storedOrder, items})); } catch { /* full: the next start converts again */ }
+}
 function saveStoreSoon (): void {
 	if (saveTimer) return;
-	saveTimer = window.setTimeout(() => {
-		saveTimer = 0;
-		const items = loadStore();
-		let chars = 0;
-		storedOrder.forEach((h) => { chars += (items[h] || '').length; });
-		while (storedOrder.length > 0 && (chars > STORE_MAX_CHARS || storedOrder.length > STORE_MAX_ENTRIES)) {
-			const old = storedOrder.shift() as string;
-			chars -= (items[old] || '').length;
-			delete items[old];
-		}
-		try { window.localStorage.setItem(STORE_KEY, JSON.stringify({order: storedOrder, items})); } catch { /* full: the next start converts again */ }
-	}, 3000);
+	saveTimer = window.setTimeout(flushStore, 3000);
 }
 function remember (url: string, result: string | null): void {
 	const items = loadStore();
@@ -53,12 +69,73 @@ function remember (url: string, result: string | null): void {
 	saveStoreSoon();
 }
 
+const CACHE_MAX_ENTRIES = 64;
+const LOAD_TIMEOUT_MS = 8000;
 let on = false;
 let version = 0;
-const cache: {[url: string]: string | null} = {};
+const cache: {[key: string]: string | null} = {};
+const cacheOrder: string[] = [];
 const queue: Array<() => void> = [];
-const waiting: {[url: string]: Array<() => void>} = {};
+const waiting: {[key: string]: Array<() => void>} = {};
+const pending: {[key: string]: boolean} = {};
 let busy = false;
+let nextTimer = 0;
+let gen = 0;
+let abortActive: (() => void) | null = null;
+
+function touchCacheKey (key: string): void {
+	const idx = cacheOrder.indexOf(key);
+	if (idx >= 0) cacheOrder.splice(idx, 1);
+	cacheOrder.push(key);
+}
+function trimCache (): void {
+	let i = 0;
+	while (cacheOrder.length > CACHE_MAX_ENTRIES && i < cacheOrder.length) {
+		const k = cacheOrder[i];
+		if (waiting[k] || pending[k]) { i++; continue; }
+		cacheOrder.splice(i, 1);
+		delete cache[k];
+	}
+}
+function setCache (key: string, value: string | null): void {
+	cache[key] = value;
+	touchCacheKey(key);
+	trimCache();
+}
+function dropCacheKey (key: string): void {
+	delete cache[key];
+	const idx = cacheOrder.indexOf(key);
+	if (idx >= 0) cacheOrder.splice(idx, 1);
+}
+
+/** Current number of entries in the bounded in-memory mono icon cache. */
+export function monoCacheSize (): number { return cacheOrder.length; }
+
+/** Clears the in-memory mono icon cache (and releases the in-memory store shadow) and cancels queued/in-flight conversions. */
+export function clearMonoCache (): void {
+	gen++;
+	flushStore();
+	stored = null;
+	storedOrder = [];
+	if (nextTimer) { window.clearTimeout(nextTimer); nextTimer = 0; }
+	queue.length = 0;
+	for (const k in waiting) delete waiting[k];
+	for (const k in pending) delete pending[k];
+	for (const k in cache) delete cache[k];
+	cacheOrder.length = 0;
+	busy = false;
+	if (abortActive) { const fn = abortActive; abortActive = null; fn(); }
+}
+
+/** Removes a previously registered waiting callback for `url`. */
+export function unsubMono (url: string, ready: () => void): void {
+	const key = cacheKeyOf(url);
+	const list = waiting[key];
+	if (!list) return;
+	const idx = list.indexOf(ready);
+	if (idx >= 0) list.splice(idx, 1);
+	if (list.length === 0) delete waiting[key];
+}
 
 /** Switches the style on or off (called while rendering; does nothing when unchanged). */
 export function setMonoIcons (value: boolean): void {
@@ -159,31 +236,50 @@ export function smoothAlpha (px: Uint8ClampedArray, w: number, h: number): void 
 	}
 }
 
-function convert (url: string, done: (result: string | null) => void): void {
+function convert (url: string, done: (result: string | null) => void): () => void {
 	const img = new Image();
+	let settled = false;
+	let timer = 0;
+	const finish = (result: string | null) => {
+		if (settled) return;
+		settled = true;
+		if (timer) { window.clearTimeout(timer); timer = 0; }
+		img.onload = null;
+		img.onerror = null;
+		if (result === null) img.src = '';
+		done(result);
+	};
+	timer = window.setTimeout(() => finish(null), LOAD_TIMEOUT_MS);
 	img.onload = () => {
+		let canvas: HTMLCanvasElement | null = null;
 		try {
 			const scale = Math.min(2, SIZE / Math.max(img.naturalWidth || SIZE, img.naturalHeight || SIZE));
 			const w = Math.max(8, Math.round((img.naturalWidth || SIZE) * scale));
 			const h = Math.max(8, Math.round((img.naturalHeight || SIZE) * scale));
-			const canvas = document.createElement('canvas');
+			canvas = document.createElement('canvas');
 			canvas.width = w; canvas.height = h;
 			const ctx = canvas.getContext('2d');
-			if (!ctx) { done(null); return; }
+			if (!ctx) { finish(null); return; }
 			ctx.imageSmoothingEnabled = true;
 			ctx.drawImage(img, 0, 0, w, h);
 			const data = ctx.getImageData(0, 0, w, h);   // throws when the image is from another origin
 			monoPixels(data.data, w, h);
 			smoothAlpha(data.data, w, h);          // Z3
 			ctx.putImageData(data, 0, 0);
-			done(canvas.toDataURL('image/png'));
-		} catch { done(null); }
+			finish(canvas.toDataURL('image/png'));
+		} catch { finish(null); }
+		finally {
+			if (canvas) { canvas.width = 0; canvas.height = 0; }
+			img.src = '';
+		}
 	};
-	img.onerror = () => done(null);
+	img.onerror = () => finish(null);
 	img.src = url;
+	return () => finish(null);
 }
 
 function next (): void {
+	nextTimer = 0;
 	const job = queue.shift();
 	if (!job) { busy = false; return; }
 	busy = true;
@@ -192,23 +288,43 @@ function next (): void {
 
 /** The converted picture for an icon, or null while it is being made (then `ready` is called) or when it cannot be converted. */
 export function monoFor (url: string, ready: () => void): string | null {
-	const known = cache[url];
-	if (known !== undefined) {
-		if (known === null && waiting[url]) waiting[url].push(ready);   // still being made: tell every tile that asked
+	const key = cacheKeyOf(url);
+	if (cache[key] !== undefined) {
+		const known = cache[key];
+		touchCacheKey(key);
+		if (known === null && pending[key]) {
+			const list = waiting[key] || (waiting[key] = []);
+			if (list.indexOf(ready) < 0) list.push(ready);   // re-attach if an earlier tile unmounted while queued/in-flight
+		}
 		return known;
 	}
 	const saved = loadStore()[hashOf(url)];                // converted in an earlier start
-	if (saved !== undefined) { cache[url] = saved === '-' ? null : saved; return cache[url]; }
-	cache[url] = null;                                    // asked once; the result replaces it
-	waiting[url] = [ready];
-	queue.push(() => convert(url, (result) => {
-		cache[url] = result;
-		remember(url, result);
-		const list = waiting[url] || [];
-		delete waiting[url];
-		if (result) for (let i = 0; i < list.length; i++) list[i]();
-		window.setTimeout(next, 0);                       // one icon at a time, so the row never stalls
-	}));
-	if (!busy) { busy = true; window.setTimeout(next, startDelay(TIER2_MS, 0)); }   // at start, new conversions wait until the Home button work is done
+	if (saved !== undefined) {
+		const val = saved === '-' ? null : saved;
+		setCache(key, val);
+		return val;
+	}
+	setCache(key, null);                                   // asked once; the result replaces it
+	waiting[key] = [ready];
+	pending[key] = true;
+	const myGen = gen;
+	queue.push(() => {
+		if (myGen !== gen) return;
+		if (!waiting[key]) { delete pending[key]; if (cache[key] === null) dropCacheKey(key); nextTimer = window.setTimeout(next, 0); return; }
+		let cancel: (() => void) | null = null;
+		cancel = convert(url, (result) => {
+			if (abortActive === cancel) abortActive = null;
+			if (myGen !== gen) return;
+			delete pending[key];
+			const list = waiting[key] || [];
+			delete waiting[key];
+			setCache(key, result);
+			remember(url, result);
+			if (result) for (let i = 0; i < list.length; i++) list[i]();
+			nextTimer = window.setTimeout(next, 0);                       // one icon at a time, so the row never stalls
+		});
+		abortActive = cancel;
+	});
+	if (!busy) { busy = true; nextTimer = window.setTimeout(next, startDelay(TIER2_MS, 0)); }   // at start, new conversions wait until the Home button work is done
 	return null;
 }

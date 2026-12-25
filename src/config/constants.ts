@@ -50,7 +50,7 @@ export const STORAGE_KEY = 'customlauncher-config-v1';
 export const WALLPAPER = {
 	releaseAfterMs: 30000,        // the launcher keeps its wallpaper this long after going to the background, so Home shows it at once
 	fadeMs: 1400,                 // cross-fade between pictures (keep in sync with global.css)
-	maxPixels: 25000000,          // pictures larger than this are skipped (too heavy for the TV)
+	maxPixels: 12000000,          // pictures larger than this are skipped (keeps decoded RGBA under WAM's 96 MB budget)
 	probeTimeoutMs: 15000,
 	maxBytes: 8 * 1024 * 1024,    // pictures bigger than this file size are skipped
 	chunkBytes: 98304,            // read per shell call: ~128 KB of base64, safely under the service's output limit; a multiple of 3 so every chunk's base64 stands alone

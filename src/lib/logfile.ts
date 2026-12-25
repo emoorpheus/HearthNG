@@ -8,6 +8,7 @@ import {allLogLines, onLog} from './log';
 import {REPORT_FILE} from './debuginfo';
 
 const KEEP_LINES = 100;          // what is kept from the last run
+const MAX_FILE_BYTES = 65536;    // 64 KB cap before trimming on flush
 const FLUSH_MS = 4000;
 
 let before: string[] = [];       // the end of the file as the last run left it
@@ -23,7 +24,9 @@ function flush (): void {
 	if (!queue.length) return;
 	const batch = queue;
 	queue = [];
-	exec(`printf '%s\\n' ${batch.map(shellQuote).join(' ')} >> ${REPORT_FILE}`, 5000).catch(() => undefined);
+	const args = batch.map(shellQuote).join(' ');
+	const script = `if [ -f ${REPORT_FILE} ]; then sz=$(wc -c < ${REPORT_FILE} 2>/dev/null | tr -d ' \\t\\r\\n'); case "$sz" in ''|*[!0-9]*) sz=0 ;; esac; if [ "$sz" -gt ${MAX_FILE_BYTES} ]; then t=$(tail -n ${KEEP_LINES} ${REPORT_FILE} 2>/dev/null); printf '%s\\n' "$t" > ${REPORT_FILE}; fi; fi; printf '%s\\n' ${args} >> ${REPORT_FILE}`;
+	exec(script, 5000).catch(() => undefined);
 }
 
 /** Overwrite the file with the full report (the Debug tab does this each time it opens). */
@@ -47,11 +50,18 @@ function begin (): boolean {
 export function startLogFile (delayMs: number): () => void {
 	let t1 = 0;
 	let t2 = 0;
-	onLog((line) => {
+	const unsub = onLog((line) => {
 		if (!live) return;
 		queue.push(line);
 		if (!timer) timer = window.setTimeout(flush, FLUSH_MS);
 	});
 	t1 = window.setTimeout(() => { if (!begin()) t2 = window.setTimeout(begin, 25000); }, delayMs);
-	return () => { window.clearTimeout(t1); window.clearTimeout(t2); window.clearTimeout(timer); };
+	return () => {
+		live = false;
+		unsub();
+		window.clearTimeout(t1);
+		window.clearTimeout(t2);
+		window.clearTimeout(timer);
+		timer = 0;
+	};
 }

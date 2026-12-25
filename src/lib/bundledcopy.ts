@@ -14,6 +14,28 @@ const MAX_CHARS = 1600000;       // about 1.2 MB of picture; the largest bundled
 
 let memo: {id: string; data: string | null} | null = null;
 let saving = '';
+let saveSeq = 0;
+let saveTimer = 0;
+let activeXhr: XMLHttpRequest | null = null;
+let activeReader: FileReader | null = null;
+
+function abortActive (): void {
+	if (saveTimer) { window.clearTimeout(saveTimer); saveTimer = 0; }
+	if (activeXhr) {
+		const x = activeXhr;
+		activeXhr = null;
+		x.onload = null;
+		x.onerror = null;
+		try { x.abort(); } catch { /* ignore */ }
+	}
+	if (activeReader) {
+		const r = activeReader;
+		activeReader = null;
+		r.onload = null;
+		r.onerror = null;
+		try { r.abort(); } catch { /* ignore */ }
+	}
+}
 
 /** The saved copy of this photo (a data address), or null. */
 export function readBundledCopy (id: string): string | null {
@@ -31,27 +53,54 @@ export function readBundledCopy (id: string): string | null {
 
 /** Frees the storage when the built-in photo is no longer the wallpaper. */
 export function dropBundledCopy (): void {
+	saveSeq++;
+	saving = '';
 	memo = null;
+	abortActive();
 	try { localStorage.removeItem(ID_KEY); localStorage.removeItem(DATA_KEY); } catch { /* nothing to drop */ }
 }
 
 /** Reads the photo's file bytes and saves them as the copy for `id`, once per page and photo, well after start-up. */
 export function saveBundledCopy (id: string, url: string): void {
 	if (readBundledCopy(id) || saving === id || typeof XMLHttpRequest === 'undefined' || typeof FileReader === 'undefined') return;
+	abortActive();
+	const mySeq = ++saveSeq;
 	saving = id;
-	window.setTimeout(() => {
-		const fail = (why: string) => { log(`wallpaper: saved copy of ${id} not made (${why})`); };
+	saveTimer = window.setTimeout(() => {
+		saveTimer = 0;
+		if (mySeq !== saveSeq) return;
+		const fail = (why: string) => { if (mySeq === saveSeq) saving = ''; log(`wallpaper: saved copy of ${id} not made (${why})`); };
 		try {
 			const request = new XMLHttpRequest();
+			activeXhr = request;
 			request.open('GET', url);
 			request.responseType = 'blob';
-			request.onerror = () => fail('file read refused');
+			request.onerror = () => {
+				if (activeXhr === request) activeXhr = null;
+				request.onload = null;
+				request.onerror = null;
+				if (mySeq === saveSeq) fail('file read refused');
+			};
 			request.onload = () => {
+				if (activeXhr === request) activeXhr = null;
+				request.onload = null;
+				request.onerror = null;
+				if (mySeq !== saveSeq) return;
 				const blob = request.response as Blob | null;
 				if (!blob || !blob.size) { fail('empty'); return; }
 				const reader = new FileReader();
-				reader.onerror = () => fail('encode failed');
+				activeReader = reader;
+				reader.onerror = () => {
+					if (activeReader === reader) activeReader = null;
+					reader.onload = null;
+					reader.onerror = null;
+					if (mySeq === saveSeq) fail('encode failed');
+				};
 				reader.onload = () => {
+					if (activeReader === reader) activeReader = null;
+					reader.onload = null;
+					reader.onerror = null;
+					if (mySeq !== saveSeq) return;
 					const text = String(reader.result || '');
 					const comma = text.indexOf(',');
 					const data = comma < 0 ? '' : 'data:image/jpeg;base64,' + text.slice(comma + 1);

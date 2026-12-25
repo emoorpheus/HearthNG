@@ -1,4 +1,4 @@
-import {useEffect, useRef} from 'preact/hooks';
+import {useEffect, useRef, useState} from 'preact/hooks';
 import {varScope} from '../lib/cssvars';
 import {log} from '../lib/log';
 import {WALLPAPER} from '../config/constants';
@@ -35,18 +35,35 @@ interface Props {
  *  The slideshow pauses while the launcher is in the background. The picture from the copy appears at once
  *  (no fade); only a change from one slideshow picture to the next cross-fades. */
 export function Wallpaper ({config, opacity = 100, onProblem}: Props) {
+	const isBare = config.mode === 'gradient' || !config.path;
 	const layerA = useRef<HTMLDivElement>(null);
 	const layerB = useRef<HTMLDivElement>(null);
 	const wrap = useRef<HTMLDivElement>(null);
 	const report = useRef(onProblem);
 	report.current = onProblem;
+	const unmountedRef = useRef(false);
+	const [hasLayers, setHasLayers] = useState(!isBare);
+	const [hasPhoto, setHasPhoto] = useState(false);
 	// What the two layers hold lives here, not inside the effect: a change of wallpaper re-runs the effect, and the new run must
 	// cross-fade from the picture on screen (P63; before, the cleanup blanked both layers and the new picture faded in from nothing).
-	const shared = useRef({held: [null, null] as (string | null)[], front: -1});
+	const shared = useRef({
+		held: [null, null] as (string | null)[],
+		front: -1,
+		slotGen: [0, 0] as [number, number],
+		slotTimer: [0, 0] as [number, number],
+		raf: 0
+	});
+
+	const getLayer = (i: number): HTMLDivElement | null => (i === 0 ? layerA.current : layerB.current);
 
 	useEffect(() => () => {                                  // only when the component goes away
+		unmountedRef.current = true;
 		const st = shared.current;
-		[layerA.current, layerB.current].forEach((layer, i) => {
+		if (st.raf) { window.cancelAnimationFrame(st.raf); st.raf = 0; }
+		[0, 1].forEach((i) => {
+			if (st.slotTimer[i]) { window.clearTimeout(st.slotTimer[i]); st.slotTimer[i] = 0; }
+			st.slotGen[i]++;
+			const layer = getLayer(i);
 			if (layer) { layer.classList.remove('wallpaper__layer--on'); layer.style.backgroundImage = ''; }
 			const url = st.held[i];
 			st.held[i] = null;
@@ -56,8 +73,7 @@ export function Wallpaper ({config, opacity = 100, onProblem}: Props) {
 	}, []);
 
 	useEffect(() => {
-		const layers = [layerA.current as HTMLDivElement, layerB.current as HTMLDivElement];
-		const root = wrap.current as HTMLDivElement;
+		const root = wrap.current;
 		const st = shared.current;
 		const held = st.held;                            // the picture URL each layer holds
 		const cacheId = wallpaperCacheId(config.mode, config.path + (config.recursive ? '|sub' : ''));
@@ -79,39 +95,61 @@ export function Wallpaper ({config, opacity = 100, onProblem}: Props) {
 		let shownAt = Date.now();              // when the picture on screen appeared
 
 		const stopTimer = () => { window.clearTimeout(timer); timer = 0; };
+		const cancelSlotTimer = (i: number) => {
+			if (st.slotTimer[i]) { window.clearTimeout(st.slotTimer[i]); st.slotTimer[i] = 0; }
+		};
 
 		const saveCache = () => {
 			if (unsaved && snapshot && writeWallpaperCache(cacheId, snapshot)) unsaved = false;
 		};
 
 		const release = (i: number) => {
+			cancelSlotTimer(i);
+			st.slotGen[i]++;
 			const url = held[i];
 			held[i] = null;
-			layers[i].style.backgroundImage = '';
+			const layer = getLayer(i);
+			if (layer) layer.style.backgroundImage = '';
 			if (url) releasePicture(url);
+			if (!unmountedRef.current && st.front < 0 && !held[0] && !held[1]) {
+				setHasPhoto(false);
+				setHasLayers(false);
+			}
 		};
 
 		const hide = (i: number) => {
-			layers[i].classList.remove('wallpaper__layer--on');
-			window.setTimeout(() => {
-				if (!layers[i].classList.contains('wallpaper__layer--on')) release(i);
+			const layer = getLayer(i);
+			if (!held[i] && (!layer || !layer.classList.contains('wallpaper__layer--on'))) {
+				release(i);
+				return;
+			}
+			cancelSlotTimer(i);
+			const gen = ++st.slotGen[i];
+			if (layer) layer.classList.remove('wallpaper__layer--on');
+			st.slotTimer[i] = window.setTimeout(() => {
+				st.slotTimer[i] = 0;
+				if (st.slotGen[i] === gen) release(i);
 			}, WALLPAPER.fadeMs + 250);
 		};
 
 		const hideAll = () => {
+			st.front = -1;
+			if (!unmountedRef.current) setHasPhoto(false);
+			if (root) root.classList.add('wallpaper--bare');       // no picture: the shade may be skipped (see the stylesheet)
 			hide(0);
 			hide(1);
-			st.front = -1;
-			root.classList.add('wallpaper--bare');       // no picture: the shade may be skipped (see the stylesheet)
+			if (!unmountedRef.current && !held[0] && !held[1]) setHasLayers(false);
 		};
 
 		/** Takes a layer off at once (no fade) once the new picture covers it. */
 		const drop = (i: number) => {
-			const layer = layers[i];
-			layer.style.transition = 'none';
-			layer.classList.remove('wallpaper__layer--on');
-			void layer.offsetWidth;
-			layer.style.transition = '';
+			const layer = getLayer(i);
+			if (layer) {
+				layer.style.transition = 'none';
+				layer.classList.remove('wallpaper__layer--on');
+				void layer.offsetWidth;
+				layer.style.transition = '';
+			}
 			release(i);
 		};
 
@@ -119,32 +157,49 @@ export function Wallpaper ({config, opacity = 100, onProblem}: Props) {
 		const show = (url: string, instant?: boolean) => {
 			const back = st.front === 0 ? 1 : 0;
 			const old = st.front;
-			if (!instant && layers[back].classList.contains('wallpaper__layer--on')) {   // a fade of the layer still ending (short interval): take it off first, so the new picture fades in
-				layers[back].style.transition = 'none';
-				layers[back].classList.remove('wallpaper__layer--on');
-				void layers[back].offsetWidth;
-				layers[back].style.transition = '';
+			const layer = getLayer(back);
+			if (!layer) { releasePicture(url); return; }
+			if (st.raf) { window.cancelAnimationFrame(st.raf); st.raf = 0; }
+			cancelSlotTimer(back);
+			if (!instant && layer.classList.contains('wallpaper__layer--on')) {   // a fade of the layer still ending (short interval): take it off first, so the new picture fades in
+				layer.style.transition = 'none';
+				layer.classList.remove('wallpaper__layer--on');
+				void layer.offsetWidth;
+				layer.style.transition = '';
 			}
 			if (held[back]) release(back);
+			const backGen = ++st.slotGen[back];
 			held[back] = url;
-			const layer = layers[back];
 			layer.style.backgroundImage = `url("${url}")`;
 			layer.style.zIndex = '2';                     // the new picture goes over the old one
-			if (old >= 0) layers[old].style.zIndex = '1';
-			root.classList.remove('wallpaper--bare');
+			const oldLayer = old >= 0 ? getLayer(old) : null;
+			if (oldLayer) oldLayer.style.zIndex = '1';
+			if (root) root.classList.remove('wallpaper--bare');
+			if (!unmountedRef.current) { setHasLayers(true); setHasPhoto(true); }
 			if (instant) {
 				layer.style.transition = 'none';
 				layer.classList.add('wallpaper__layer--on');
 				void layer.offsetWidth;                // apply it now, before the transition is switched back on
 				layer.style.transition = '';
 			} else {
-				window.requestAnimationFrame(() => layer.classList.add('wallpaper__layer--on'));
+				st.raf = window.requestAnimationFrame(() => {
+					st.raf = 0;
+					const target = getLayer(back);
+					if (st.slotGen[back] === backGen && target) target.classList.add('wallpaper__layer--on');
+				});
 			}
 			// Cross-fade: only the new picture changes (fades in over the old one), then the old one is taken off. Fading
 			// both at once blended two full-screen layers and let the background show through half-way.
 			if (old >= 0) {
 				if (instant) hide(old);
-				else window.setTimeout(() => { if (st.front !== old) drop(old); }, WALLPAPER.fadeMs + 150);   // not tied to this run: a re-run must not leave the old layer on
+				else {
+					cancelSlotTimer(old);
+					const oldGen = st.slotGen[old];
+					st.slotTimer[old] = window.setTimeout(() => {
+						st.slotTimer[old] = 0;
+						if (st.slotGen[old] === oldGen && st.front !== old) drop(old);
+					}, WALLPAPER.fadeMs + 150);
+				}
 			}
 			st.front = back;
 			shownAt = Date.now();
@@ -270,11 +325,15 @@ export function Wallpaper ({config, opacity = 100, onProblem}: Props) {
 	}, [config.mode, config.path, config.recursive, config.intervalSec, config.shuffle]);
 
 	const vars = varScope('wallpaper', {'--wallpaper-opacity': opacity < 100 ? String(opacity / 100) : undefined});
+	const stNow = shared.current;
+	const renderLayers = !isBare || hasLayers || stNow.front >= 0 || !!stNow.held[0] || !!stNow.held[1];
+	const bare = !hasPhoto && stNow.front < 0;
+	const cls = ['wallpaper', bare ? 'wallpaper--bare' : '', config.fit === 'fit' ? 'wallpaper--fit' : '', vars.cls || ''].filter(Boolean).join(' ');
 
 	return (
-		<div class={`wallpaper wallpaper--bare${config.fit === 'fit' ? ' wallpaper--fit' : ''}${vars.cls ? ' ' + vars.cls : ''}`} aria-hidden="true" ref={wrap} style={vars.css || undefined}>
-			<div class="wallpaper__layer" ref={layerA} />
-			<div class="wallpaper__layer" ref={layerB} />
+		<div class={cls} aria-hidden="true" ref={wrap} style={vars.css || undefined}>
+			{renderLayers && <div class="wallpaper__layer" ref={layerA} />}
+			{renderLayers && <div class="wallpaper__layer" ref={layerB} />}
 			<div class="wallpaper__scrim" />
 			<div class="wallpaper__fade" />
 		</div>
@@ -291,6 +350,7 @@ export function PhotoShow ({intervalSec, shuffle, paused, fit}: {intervalSec: nu
 	const firstPhoto = useRef(takeEarlyPhoto()).current;       // chosen and already loading since main.tsx, else random
 	const away = useRef(0);
 	const state = useRef({front: -1, index: firstPhoto >= 0 ? firstPhoto : Math.floor(Math.random() * PHOTO_IDS.length), busy: false});
+	const [hasPhoto, setHasPhoto] = useState(false);
 
 	useEffect(() => { clearWallpaperCache(); }, []);
 
@@ -301,6 +361,7 @@ export function PhotoShow ({intervalSec, shuffle, paused, fit}: {intervalSec: nu
 		let disposed = false;
 		let timer = 0;
 		let warm = 0;
+		let dropTimer = 0;
 		let img: HTMLImageElement | null = null;
 		let back = false;                                      // R9 Each visit: back in front after 1+ min away
 		if (paused) { if (!away.current) away.current = Date.now(); }
@@ -318,6 +379,7 @@ export function PhotoShow ({intervalSec, shuffle, paused, fit}: {intervalSec: nu
 			layer.style.zIndex = '2';
 			if (old >= 0) layers[old].style.zIndex = '1';
 			root.classList.remove('wallpaper--bare');
+			setHasPhoto(true);
 			st.front = back;
 			const fadeIn = () => {
 				layer.style.transition = '';
@@ -325,7 +387,9 @@ export function PhotoShow ({intervalSec, shuffle, paused, fit}: {intervalSec: nu
 				layer.style.opacity = '';
 				layer.classList.add('wallpaper__layer--on');
 				if (old >= 0) {
-					warm = window.setTimeout(() => {
+					window.clearTimeout(dropTimer);
+					dropTimer = window.setTimeout(() => {
+						dropTimer = 0;
 						if (disposed) return;
 						const l = layers[old];
 						l.style.transition = 'none';
@@ -340,7 +404,7 @@ export function PhotoShow ({intervalSec, shuffle, paused, fit}: {intervalSec: nu
 				layer.style.transition = '';
 				log(`wallpaper: first photo drawn at page +${Math.round(performance.now())} ms`);
 			}
-			else warm = window.setTimeout(() => { if (!disposed) fadeIn(); }, 200);
+			else { window.clearTimeout(warm); warm = window.setTimeout(() => { warm = 0; if (!disposed) fadeIn(); }, 200); }
 		};
 
 		const load = (then: () => void) => {
@@ -377,12 +441,14 @@ export function PhotoShow ({intervalSec, shuffle, paused, fit}: {intervalSec: nu
 			disposed = true;
 			window.clearTimeout(timer);
 			window.clearTimeout(warm);
-			if (img) { img.onload = null; img.onerror = null; }
+			window.clearTimeout(dropTimer);
+			if (img) { img.onload = null; img.onerror = null; img.src = ''; img = null; }
 		};
 	}, [intervalSec, shuffle, paused]);
 
+	const photoCls = ['wallpaper', !hasPhoto && state.current.front < 0 ? 'wallpaper--bare' : '', fit ? 'wallpaper--fit' : ''].filter(Boolean).join(' ');
 	return (
-		<div class={fit ? 'wallpaper wallpaper--bare wallpaper--fit' : 'wallpaper wallpaper--bare'} aria-hidden="true" ref={wrap}>
+		<div class={photoCls} aria-hidden="true" ref={wrap}>
 			<div class="wallpaper__layer" ref={layerA} />
 			<div class="wallpaper__layer" ref={layerB} />
 			<div class="wallpaper__scrim" />

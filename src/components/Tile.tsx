@@ -1,7 +1,7 @@
 import {Component} from 'preact';
 import {CheckMark, Glyph, SourceGlyph, type GlyphName} from './Glyph';
 import {iconPath} from '../lib/sourceicons';
-import {monoFor, monoIconsOn, monoVersion} from '../lib/monoicon';
+import {monoFor, monoIconsOn, monoVersion, unsubMono} from '../lib/monoicon';
 import {EditDecor, type TileEditView} from './TileEdit';
 
 /** Everything a tile needs to draw itself; rows and grids build these from app/input data. */
@@ -53,7 +53,15 @@ function sameArrows (a?: {left: boolean; right: boolean}, b?: {left: boolean; ri
  *  read from the latest props when they run, so skipping a redraw never leaves an old closure behind. */
 export class Tile extends Component<Props> {
 	private monoSeen = monoVersion();
+	private monoSubUrl = '';
 	private again = () => { this.forceUpdate(); };
+
+	componentWillUnmount (): void {
+		if (this.monoSubUrl) {
+			unsubMono(this.monoSubUrl, this.again);
+			this.monoSubUrl = '';
+		}
+	}
 
 	shouldComponentUpdate (next: Props): boolean {
 		const a = this.props.model;
@@ -69,7 +77,13 @@ export class Tile extends Component<Props> {
 	render () {
 		const {model, focused, lifted, checked, dimmed, edit, arrows} = this.props;
 		this.monoSeen = monoVersion();
-		const mono = monoIconsOn() && model.imageUrl ? monoFor(model.imageUrl, this.again) : null;
+		const wantMono = monoIconsOn() && model.imageUrl ? model.imageUrl : '';
+		if (this.monoSubUrl && this.monoSubUrl !== wantMono) {
+			unsubMono(this.monoSubUrl, this.again);
+			this.monoSubUrl = '';
+		}
+		const mono = wantMono ? monoFor(wantMono, this.again) : null;
+		this.monoSubUrl = wantMono && !mono ? wantMono : '';
 		// HearthNG: in the one-colour styles a letter tile (no artwork) is one colour too: no app colour behind the letter, the style's tile and ink
 		const classes = ['tile', focused && 'tile--focused', lifted && 'tile--lifted', arrows && 'tile--moving', (dimmed || model.disconnected) && 'tile--dimmed', model.note && 'tile--noted', edit && 'tile--editing'].filter(Boolean).join(' ');
 		return (

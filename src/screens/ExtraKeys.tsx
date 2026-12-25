@@ -76,7 +76,7 @@ export function ExtraKeys ({targets, model, onModel, paused, onLgHomeCheck, onCl
 	const onTv = isWebOS();
 
 	const refresh = () => readBinds().then((r) => { if (!alive.current) return; if (r.ok) { setBinds(r.binds); setWhy(''); } else { setBinds(null); setWhy(r.why); } }, () => undefined);
-	useEffect(() => { refresh(); return () => { alive.current = false; }; }, []);      // eslint-disable-line react-hooks/exhaustive-deps
+	useEffect(() => { refresh(); return () => { alive.current = false; endListening(); }; }, []);      // eslint-disable-line react-hooks/exhaustive-deps
 
 	// while finding a button: read what was pressed, every 2 s (only on this screen, only in this mode)
 	useEffect(() => {
@@ -100,7 +100,7 @@ export function ExtraKeys ({targets, model, onModel, paused, onLgHomeCheck, onCl
 
 	const startFind = (forget: boolean) => {
 		setMode('find'); setIndex(0); setFound([]);
-		beginListening(forget).then((at) => { if (alive.current) setSince(at); });
+		beginListening(forget).then((at) => { if (alive.current) setSince(at); }).catch(() => undefined);
 	};
 
 	const choose = (code: number) => {

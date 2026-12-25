@@ -3,7 +3,7 @@ import {build} from 'esbuild';
 import {execFileSync} from 'child_process';
 import {readFileSync, writeFileSync, existsSync, rmSync} from 'fs';
 const out = new URL('../node_modules/.cache-logfile-test.mjs', import.meta.url).pathname;
-await build({stdin: {contents: `export * from './lib/logfile'; export {log, allLogLines} from './lib/log';`, resolveDir: new URL('../src', import.meta.url).pathname, loader: 'ts'}, bundle: true, format: 'esm', outfile: out, platform: 'node', logLevel: 'error',
+await build({stdin: {contents: `export * from './lib/logfile'; export {log, allLogLines, onLog} from './lib/log';`, resolveDir: new URL('../src', import.meta.url).pathname, loader: 'ts'}, bundle: true, format: 'esm', outfile: out, platform: 'node', logLevel: 'error',
   plugins: [{name: 'stub', setup (b) {
     b.onResolve({filter: /^\.\/apps$/}, (a) => ({path: a.path, namespace: 'stub'}));
     b.onResolve({filter: /^\.\/failure$/}, (a) => ({path: a.path, namespace: 'stub2'}));
@@ -34,6 +34,29 @@ eq(txt2.indexOf('x'.repeat(600) + 'END') > 0, true, 'a long test answer reaches 
 eq(m.allLogLines().length >= 62 && m.allLogLines()[0].indexOf('it') !== -1 || m.allLogLines().length >= 62, true, 'the whole session is kept, not only the last 40 events');
 await m.writeReport('REPORT\nline2\n');
 eq(readFileSync(F, 'utf8'), 'REPORT\nline2\n', 'the Debug tab overwrites the one file');
+
+// Wave 1 P0: 64 KB cap/rotation on flush
+const bigOld = Array.from({length: 800}, (_, i) => `bigline ${i} ` + 'y'.repeat(90)).join('\n') + '\n';
+writeFileSync(F, bigOld);
+m.log('after-rotate-marker');
+await new Promise((r) => setTimeout(r, 4400));
+const rotTxt = readFileSync(F, 'utf8');
+eq([rotTxt.indexOf('after-rotate-marker') > 0, rotTxt.trim().split('\n').length <= 105, rotTxt.length < bigOld.length], [true, true, true], 'file over 64 KB is rotated to KEEP_LINES + batch on flush');
+
+// Wave 1 P0: onLog returns unsubscribe handle
+const heard = [];
+const unsub = m.onLog((l) => heard.push(l));
+eq(typeof unsub, 'function', 'onLog returns an unsubscribe function');
+m.log('before-unsub');
+unsub();
+m.log('after-unsub');
+eq(heard.length, 1, 'unsubscribed onLog listener stops receiving events');
+
+// stop() unsubscribes logfile listener so subsequent logs do not write
 stop();
+await m.writeReport('STOPPED\n');
+m.log('should-not-flush');
+await new Promise((r) => setTimeout(r, 4400));
+eq(readFileSync(F, 'utf8'), 'STOPPED\n', 'stop() unsubscribes logfile listener and prevents future flushes');
 rmSync(F);
 process.exit(fail ? 1 : 0);

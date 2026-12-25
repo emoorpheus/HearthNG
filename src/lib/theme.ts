@@ -70,10 +70,21 @@ export function loadThemeZip (where: string, wanted: string[] = []): Promise<Loa
 // for a theme without fonts, or while a built-in font is chosen). Until the file is read, the text shows in Inter.
 const fontState: Record<string, boolean> = {};
 let fontStyle: HTMLStyleElement | null = null;
+let fontUrls: string[] = [];
+let fontGen = 0;
+
+function revokeFontUrl (u: string): void {
+	if (u.indexOf('blob:') === 0 && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+		URL.revokeObjectURL(u);
+	}
+}
 
 /** Forgets the fonts read so far (a new theme was loaded). */
 export function resetThemeFonts (): void {
+	fontGen++;
 	for (const k of Object.keys(fontState)) delete fontState[k];
+	for (let i = 0; i < fontUrls.length; i++) revokeFontUrl(fontUrls[i]);
+	fontUrls = [];
 	if (fontStyle && fontStyle.parentNode) fontStyle.parentNode.removeChild(fontStyle);
 	fontStyle = null;
 }
@@ -83,19 +94,32 @@ export function ensureThemeFonts (ids: string[]): void {
 	const loaded = readLoadedTheme();
 	const files = loaded && loaded.theme.fonts && loaded.theme.fonts.files;
 	if (!files) return;
+	const myGen = fontGen;
 	for (const f of files) {
 		if (ids.indexOf(f.id) === -1 || fontState[f.id]) continue;
 		fontState[f.id] = true;
 		const path = `${THEME_STORE}/current/${f.file}`;
 		if (!isSafePath(path)) { log(`theme: font ${f.id}: the file name cannot be used`); continue; }
 		const url: Promise<string> = isWebOS()
-			? readFileChunks(path).then((parts) => URL.createObjectURL(new Blob(parts as unknown as BlobPart[], {type: 'font/' + (f.file.split('.').pop() || 'woff2').toLowerCase()})))
+			? readFileChunks(path).then((parts) => {
+				if (myGen !== fontGen) return '';
+				return URL.createObjectURL(new Blob(parts as unknown as BlobPart[], {type: 'font/' + (f.file.split('.').pop() || 'woff2').toLowerCase()}));
+			})
 			: Promise.resolve(fileUrl(path));
 		url.then((u) => {
+			if (!u || myGen !== fontGen) {
+				if (u) revokeFontUrl(u);
+				return;
+			}
+			if (u.indexOf('blob:') === 0) fontUrls.push(u);
 			if (!fontStyle) { fontStyle = document.createElement('style'); document.head.appendChild(fontStyle); }
 			fontStyle.appendChild(document.createTextNode(`@font-face{font-family:"${THEME_FONT_PREFIX}${f.id}";src:url("${u}");}`));
 			log(`theme: font ${f.id} read (${f.file})`);
-		}).catch((e: Error) => { fontState[f.id] = false; log(`theme: font ${f.id} not read: ${e && e.message ? e.message : 'failed'}`); });
+		}).catch((e: Error) => {
+			if (myGen !== fontGen) return;
+			fontState[f.id] = false;
+			log(`theme: font ${f.id} not read: ${e && e.message ? e.message : 'failed'}`);
+		});
 	}
 }
 
