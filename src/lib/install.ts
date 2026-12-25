@@ -11,12 +11,20 @@ export interface InstallOutcome {ok: boolean}
 
 const wait = (ms: number): Promise<void> => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
+const MAX_POLL_ERRORS = 2;
+
 /** Reads the log every 2 s (the next read starts after the answer) until the script ends or `until`; `onProgress` gets each reading. */
-function poll (until: number, total: number, onProgress?: (p: InstallProgress) => void): Promise<string> {
-	return exec(PROGRESS_READ, 8000).then((out) => {
-		if (onProgress) onProgress(installProgress(out, total));
-		return parseInstallLog(out).ended || Date.now() >= until ? out : wait(2000).then(() => poll(until, total, onProgress));
-	});
+function poll (until: number, total: number, onProgress?: (p: InstallProgress) => void, errors: number = 0): Promise<string> {
+	return exec(PROGRESS_READ, 8000).then(
+		(out) => {
+			if (onProgress) onProgress(installProgress(out, total));
+			return parseInstallLog(out).ended || Date.now() >= until ? out : wait(2000).then(() => poll(until, total, onProgress, 0));
+		},
+		(err: Error) => {
+			if (errors >= MAX_POLL_ERRORS || Date.now() >= until) return Promise.reject(err);
+			return wait(2000).then(() => poll(until, total, onProgress, errors + 1));
+		}
+	);
 }
 
 /** True when the entry carries everything an install needs. */

@@ -4,23 +4,33 @@
 // The removing call (deleteDevice) is not documented anywhere.
 
 import {APP_ID} from '../config/constants';
-import {exec} from './apps';
+import {exec, shellQuote} from './apps';
 import {t as tt} from '../i18n';
 
 export const TV_INPUT_LOG = '/tmp/launcher-input.log';
 const EIM = 'luna://com.webos.service.eim';
+const DEFAULT_DESCRIPTION = 'HearthNG home screen';
+
+function inputParams (): string {
+	let description = DEFAULT_DESCRIPTION;
+	try {
+		const parsed = JSON.parse(tt('tvinput.appidAppIdPigimageMvpdicon', {APP_ID})) as {description?: unknown};
+		if (parsed && typeof parsed.description === 'string' && parsed.description.trim()) description = parsed.description;
+	} catch { /* fall back to default description */ }
+	return JSON.stringify({appId: APP_ID, pigImage: '', mvpdIcon: '', label: 'HearthNG', description});
+}
 
 function eimCommand (method: 'addDevice' | 'deleteDevice'): string {
 	// pigImage must be present (the TV's input manager crashes without it) and mvpdIcon is needed on older webOS;
 	// label and description are what the TV shows for the input. The app's appinfo.json must have "supportGIP": true.
-	const params = tt('tvinput.appidAppIdPigimageMvpdicon', {APP_ID});
+	const params = inputParams();
 	return [
 		'SEND=luna-send-pub',
 		'command -v luna-send-pub >/dev/null 2>&1 || SEND=luna-send',          // the public bus tool, or the usual one
-		`R=$($SEND -n 1 '${EIM}/${method}' '${params}' 2>&1)`,
+		`R=$($SEND -n 1 ${shellQuote(`${EIM}/${method}`)} ${shellQuote(params)} 2>&1)`,
 		`echo "$(date +%H:%M:%S) ${method} $R" >> ${TV_INPUT_LOG}`,
 		// for the log: does the TV's own input list now name the launcher? (0 = no)
-		`echo "$(date +%H:%M:%S) listed in getAllInputStatus: $($SEND -n 1 '${EIM}/getAllInputStatus' '{}' 2>&1 | grep -c '${APP_ID}')" >> ${TV_INPUT_LOG}`,
+		`echo "$(date +%H:%M:%S) listed in getAllInputStatus: $($SEND -n 1 ${shellQuote(`${EIM}/getAllInputStatus`)} '{}' 2>&1 | grep -c ${shellQuote(APP_ID)})" >> ${TV_INPUT_LOG}`,
 		'echo "$R"'
 	].join('; ');
 }

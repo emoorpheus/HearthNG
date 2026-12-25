@@ -25,14 +25,30 @@ export function shellFetchCommand (url: string): string {
 	return `U='${url}'; curl -s -m 12 "$U" || curl -sk -m 12 "$U" || wget -qO- -T 12 "$U" || wget -qO- -T 12 --no-check-certificate "$U"`;
 }
 
+/** Strict-TLS shell fetch for security-sensitive callers (e.g. updates): never disables certificate verification. */
+export function shellFetchStrictCommand (url: string): string {
+	if (!SAFE_URL.test(url)) throw new Error('unsafe address');
+	return `U='${url}'; curl -sfL --connect-timeout 10 --max-time 15 "$U" || wget -qO- -T 15 "$U"`;
+}
+
 function viaShell (url: string): Promise<string> {
 	if (!SAFE_URL.test(url)) return Promise.reject(new Error('unsafe address'));
 	return exec(shellFetchCommand(url), 40000);
 }
 
+function viaShellStrict (url: string): Promise<string> {
+	if (!SAFE_URL.test(url)) return Promise.reject(new Error('unsafe address'));
+	return exec(shellFetchStrictCommand(url), 40000);
+}
+
 /** The text at `url`: asked directly first, then (if allowed) through the TV's shell. */
 export function fetchText (url: string, allowShell: boolean): Promise<string> {
 	return viaWebView(url, 10000).catch((error: Error) => (allowShell ? viaShell(url) : Promise.reject(error)));
+}
+
+/** Like fetchText, but any shell fallback strictly enforces TLS certificate verification. */
+export function fetchTextStrict (url: string, allowShell: boolean): Promise<string> {
+	return viaWebView(url, 10000).catch((error: Error) => (allowShell ? viaShellStrict(url) : Promise.reject(error)));
 }
 
 // The forecast host that answered last is kept and asked first next time, so a network that blocks the official

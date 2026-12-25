@@ -16,6 +16,17 @@ export const GUARD_LOG = '/tmp/launcher-bootguard.log';
 export const BOOT_TRACE = GUARD_DIR + '/boot-trace.log';
 
 const NEW = '.hearth-new';
+const DEFAULT_DESCRIPTION = 'HearthNG home screen';
+const q = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
+
+function inputParams (): string {
+	let description = DEFAULT_DESCRIPTION;
+	try {
+		const parsed = JSON.parse(tt('tvinput.appidAppIdPigimageMvpdicon', {APP_ID})) as {description?: unknown};
+		if (parsed && typeof parsed.description === 'string' && parsed.description.trim()) description = parsed.description;
+	} catch { /* fall back to default description */ }
+	return JSON.stringify({appId: APP_ID, pigImage: '', mvpdIcon: '', label: 'HearthNG', description});
+}
 
 /** Writes the script, the input parameters and the marker under temporary names, then moves them into place and adds
  *  the start-up link LAST (a half-written script never runs). Prints "finished". */
@@ -24,36 +35,36 @@ export function installSteps (guardSh: string, state: GuardState): InstallStep[]
 		const commands = writeFileCommands(path, text);
 		return commands.map((command, i) => ({name: commands.length > 1 ? `write ${name} (${i + 1}/${commands.length})` : `write ${name}`, command}));
 	};
-	const params = tt('tvinput.appidAppIdPigimageMvpdicon', {APP_ID});
+	const params = inputParams();
 	return [
-		{name: 'create the folder', command: `mkdir -p '${GUARD_DIR}'`},
+		{name: 'create the folder', command: `mkdir -p ${q(GUARD_DIR)}`},
 		...write('guard.sh', GUARD_SCRIPT + NEW, guardSh),
-		{name: 'make the script runnable', command: `chmod +x '${GUARD_SCRIPT}${NEW}'`},
+		{name: 'make the script runnable', command: `chmod +x ${q(GUARD_SCRIPT + NEW)}`},
 		...write('input.json', INPUT_PARAMS_FILE, params),
 		...write('the marker', GUARD_FILE + NEW, serializeGuard(state)),
 		{name: 'move into place', command: [
-			`mv -f '${GUARD_SCRIPT}${NEW}' '${GUARD_SCRIPT}'`,
-			`mv -f '${GUARD_FILE}${NEW}' '${GUARD_FILE}'`,
+			`mv -f ${q(GUARD_SCRIPT + NEW)} ${q(GUARD_SCRIPT)}`,
+			`mv -f ${q(GUARD_FILE + NEW)} ${q(GUARD_FILE)}`,
 			'sync',
-			`ln -sf '${GUARD_SCRIPT}' '${GUARD_LINK}'`,
+			`ln -sf ${q(GUARD_SCRIPT)} ${q(GUARD_LINK)}`,
 			'echo finished'
 		].join(' && ')}
 	];
 }
 
 /** Both rows are off: the link, the script and the marker go; the boot trace stays (so the cause of a hang can still be read). */
-export const REMOVE_GUARD_COMMAND = `rm -f '${GUARD_LINK}' '${GUARD_SCRIPT}' '${GUARD_SCRIPT}${NEW}' '${INPUT_PARAMS_FILE}' '${GUARD_FILE}' '${GUARD_FILE}${NEW}' '${GUARD_FILE}.tmp'; sync; if [ -e '${GUARD_SCRIPT}' ] || [ -e '${GUARD_FILE}' ]; then echo kept; else echo removed; fi`;
+export const REMOVE_GUARD_COMMAND = `rm -f ${q(GUARD_LINK)} ${q(GUARD_SCRIPT)} ${q(GUARD_SCRIPT + NEW)} ${q(INPUT_PARAMS_FILE)} ${q(GUARD_FILE)} ${q(GUARD_FILE + NEW)} ${q(GUARD_FILE + '.tmp')}; sync; if [ -e ${q(GUARD_SCRIPT)} ] || [ -e ${q(GUARD_FILE)} ]; then echo kept; else echo removed; fi`;
 
 /** The trace, newest boot last, for the Debug report and for sending to the developer. */
-export const READ_TRACE_COMMAND = `cat '${BOOT_TRACE}.old' '${BOOT_TRACE}' 2>/dev/null; true`;
+export const READ_TRACE_COMMAND = `cat ${q(BOOT_TRACE + '.old')} ${q(BOOT_TRACE)} 2>/dev/null; true`;
 
 /** Writes a new marker (a row changed something on the TV). Written aside and moved, then flushed. */
 export function writeMarkerCommands (state: GuardState): string[] {
-	return [...writeFileCommands(GUARD_FILE + NEW, serializeGuard(state)), `mv -f '${GUARD_FILE}${NEW}' '${GUARD_FILE}'`, 'sync'];
+	return [...writeFileCommands(GUARD_FILE + NEW, serializeGuard(state)), `mv -f ${q(GUARD_FILE + NEW)} ${q(GUARD_FILE)}`, 'sync'];
 }
 
 /** Hearth reached its screen: the script sets the count back to 0 (it writes only when the count was not 0). */
-export const REACHED_COMMAND = `[ -f '${GUARD_SCRIPT}' ] && sh '${GUARD_SCRIPT}' reached; true`;
+export const REACHED_COMMAND = `[ -f ${q(GUARD_SCRIPT)} ] && sh ${q(GUARD_SCRIPT)} reached; true`;
 
-export const READ_MARKER_COMMAND = `cat '${GUARD_FILE}' 2>/dev/null; true`;
+export const READ_MARKER_COMMAND = `cat ${q(GUARD_FILE)} 2>/dev/null; true`;
 export const readMarker = (output: string): GuardState => parseGuard(output);

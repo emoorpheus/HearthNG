@@ -2,6 +2,8 @@
 // install finish while Hearth itself is replaced? The shell script is plain text (no TV calls) so a node test can run it
 // on a fake TV (`scripts/test-probeinstall.mjs`). It runs detached from Hearth and writes /tmp/hearth-install.log.
 
+import {FD_CLEAN_SH, detached} from './fdclean';
+
 export const INSTALL_LOG = '/tmp/hearth-install.log';
 export const INSTALL_SH = '/tmp/hearth-install.sh';
 export const INSTALL_OUT = '/tmp/hearth-install.out';
@@ -44,7 +46,7 @@ export function installScript (t: InstallTarget): string {
 		': > $L',
 		`say "start target=${t.version}"`,
 		'rm -f $P1 $P2 $O',
-		`(wget -q -O $P1 "${t.url}" 2>/dev/null || curl -s -L -o $P1 "${t.url}" 2>/dev/null)`,
+		`(wget -q -T 15 -O $P1 "${t.url}" 2>/dev/null || curl -s -f -L --connect-timeout 10 --max-time 60 -o $P1 "${t.url}" 2>/dev/null)`,
 		'size=$(wc -c < $P1 2>/dev/null)',
 		'sha=$( (sha256sum $P1 || openssl dgst -sha256 $P1) 2>/dev/null | grep -o -E "[0-9a-f]{64}" | head -1)',
 		'say "download size=$size"',
@@ -56,9 +58,9 @@ export function installScript (t: InstallTarget): string {
 		'  say "try path=$f"',
 		'  say "ls $(ls -l $f 2>&1 | cut -c1-90)"',
 		'  rm -f $O',
-		`  (timeout 120 luna-send -i ${uri} ${json} > $O 2>&1 &)`,
+		`  (timeout 120 luna-send -i ${uri} ${json} > $O 2>&1 </dev/null &)`,
 		'  i=0',
-		`  while [ $i -lt 60 ]; do sleep 2; i=$((i+1)); grep -q -i -E 'disconnected|installed|appFile is missing|returnValue": *false' $O 2>/dev/null && break; done`,
+		`  while [ $i -lt 60 ]; do sleep 2; i=$((i+1)); grep -q -i -E 'disconnected|installed|appFile is missing|returnValue"[[:space:]]*:[[:space:]]*false' $O 2>/dev/null && break; done`,
 		`  while read -r line; do say "luna: $(printf '%s' "$line" | cut -c1-160)"; done < $O`,
 		'  grep -q "appFile is missing" $O 2>/dev/null && continue',
 		'  break',
@@ -75,7 +77,7 @@ export function installScript (t: InstallTarget): string {
 /** One root command: writes the script and starts it detached, so it goes on when Hearth is closed by the install. */
 export function installLaunch (t: InstallTarget): string {
 	return `cat > ${INSTALL_SH} <<'HEARTH_EOF'\n${installScript(t)}\nHEARTH_EOF\n` +
-		`if command -v setsid >/dev/null 2>&1; then (setsid sh ${INSTALL_SH} >/dev/null 2>&1 < /dev/null &); else (sh ${INSTALL_SH} >/dev/null 2>&1 < /dev/null &); fi; echo started`;
+		`if command -v setsid >/dev/null 2>&1; then ( { ${FD_CLEAN_SH}; exec setsid sh ${INSTALL_SH}; } >/dev/null 2>&1 </dev/null & ); else ${detached(`sh ${INSTALL_SH}`)}; fi; echo started`;
 }
 
 export interface InstallLog {started: boolean; ended: boolean; stopped: boolean; target: string; version: string; luna: string[]; problems: string[]; tries: string[]; ls: string[]; removed: string}

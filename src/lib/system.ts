@@ -7,7 +7,7 @@ import {isWebOS} from './luna';
  *  look-alikes such as com.webos.app.homeconnect), and the leading "[c]" stops the pattern
  *  from matching the very shell command that carries it. webOS starts the home app again
  *  by itself the next time it is needed (for example the "LG Home" tile). */
-export const CLOSE_HOME_COMMAND = `H=com.webos.app; front=$(luna-send -n 1 luna://com.webos.applicationManager/getForegroundAppInfo '{}' 2>/dev/null); case "$front" in *"\\"appId\\":\\"$H.home\\""*) echo skipped;; *) pkill -f '[c]om\\.webos\\.app\\.home([^A-Za-z0-9._-]|$)'; echo done;; esac`;
+export const CLOSE_HOME_COMMAND = `H='com\\.webos\\.app'; front=$(luna-send -n 1 luna://com.webos.applicationManager/getForegroundAppInfo '{}' 2>/dev/null); if printf '%s' "$front" | grep -q '"appId"[[:space:]]*:[[:space:]]*"'"$H"'\\.home"'; then echo skipped; else pkill -f '[c]om\\.webos\\.app\\.home([^A-Za-z0-9._-]|$)'; echo done; fi`;
 
 export function closeLgHome (): Promise<void> {
 	if (!isWebOS()) return Promise.resolve();
@@ -62,7 +62,11 @@ export function getHomeApp (): Promise<string | null> {
 
 /** Sets the home app, keeping the other defaultApps entries the TV has. Resolves with the TV's reply. */
 export function writeHomeSetting (appId: string): Promise<string> {
-	return exec(GET_HOME_COMMAND, 6000).then(parseDefaultApps, () => null).then((current) => exec(homeSettingCommand(appId, current), 6000));
+	return exec(GET_HOME_COMMAND, 6000).then((out) => {
+		const current = parseDefaultApps(out);
+		if (!current) throw new Error('Could not read defaultApps');
+		return exec(homeSettingCommand(appId, current), 6000);
+	});
 }
 
 /** Sets the home app. Resolves true when the TV accepted it. */

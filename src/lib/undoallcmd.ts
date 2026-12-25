@@ -82,10 +82,44 @@ export function stepLine (name: string, command: string): string {
 
 const PRE = (lines: string[]): string[] => lines.map((l) => `echo '${l.replace(/'/g, '')}' >> "$L"`);
 
+const HEARTH_INIT_LINKS = [
+	'44-launcher-bootguard',
+	'45-launcher-poweron',
+	'46-launcher-homeapp',
+	'46-launcher-samprobe',
+	'47-launcher-remap',
+	'47-launcher-takeover',
+	'48-launcher-homehook',
+	'49-launcher-homekey',
+	'49-launcher-screensaver',
+	'50-launcher-preload',
+	'51-launcher-keepready'
+];
+const HEARTH_FOLDERS = [
+	'launcher-bootguard',
+	'launcher-homeapp',
+	'launcher-homehook',
+	'launcher-homekey',
+	'launcher-keepready',
+	'launcher-netfolder',
+	'launcher-poweron',
+	'launcher-preload',
+	'launcher-remap',
+	'launcher-samprobe',
+	'launcher-screensaver',
+	'launcher-standin',
+	'launcher-takeover',
+	'launcher-takeover-last.log',
+	'launcher-theme'
+];
+
 /** The script text (LF). `pre` = log lines already known from the app part. */
 export function undoScript (pre: string[]): string {
 	const media = '/media/developer';
 	const init = '/var/lib/webosbrew/init.d';
+	const links = HEARTH_INIT_LINKS.map((n) => `'${init}/${n}'`).join(' ');
+	const folders = HEARTH_FOLDERS.map((n) => `'${media}/${n}'`).join(' ');
+	const mountCheck = `mounted=0; while read -r ms md _mr; do case "$md" in /usr/palm/applications/com.webos.app.home|/usr/palm/applications/com.webos.app.home/*|/usr/palm/applications/com.webos.app.screensaver|/usr/palm/applications/com.webos.app.screensaver/*|/etc/palm/memorymanager|/etc/palm/memorymanager/*|${media}/launcher-*) mounted=1; break ;; esac; case "$ms" in ${media}/launcher-*) mounted=1; break ;; esac; done < /proc/mounts`;
 	return [
 		'#!/bin/sh',
 		'# Hearth: Undo all Hearth changes (U1). Written by Hearth; deletes itself at the end.',
@@ -112,8 +146,8 @@ export function undoScript (pre: string[]): string {
 		stepLine('TV input entry', removeInputCommand()),
 		// the key engine: its link and folder (the injection itself stays in memory until the TV restarts)
 		stepLine('key engine link and folder', `rm -f '${init}/49-launcher-homekey' '${init}/48-launcher-homehook'; rm -rf '${media}/launcher-homekey'`),
-		// anything of Hearth's that is left, by name; never while something of it is still mounted
-		stepLine('left-over links and folders', `if grep -q ' ${media}/launcher-' /proc/mounts; then echo 'skipped: a Hearth folder is still mounted'; else rm -f ${init}/*-launcher-*; rm -rf ${media}/launcher-* '${media}/hearth-install.ipk'; fi`),
+		// anything of Hearth's that is left, by explicit name; never while something of it is still mounted
+		stepLine('left-over links and folders', `${mountCheck}; if [ "$mounted" = 1 ]; then echo 'skipped: a Hearth folder is still mounted'; else rm -f ${links}; rm -rf ${folders} '${media}/hearth-install.ipk'; fi`),
 		// the key engine's start-up job watches the TV's input processes for about 3 minutes after a boot and keeps writing its /tmp files: stop it first
 		stepLine('key engine start-up job', `p=$(cat '${HOOK_JOB_PID}' 2>/dev/null); if [ -n "$p" ] && grep -q homehook "/proc/$p/cmdline" 2>/dev/null; then kill "$p"; echo "stopped ($p)"; sleep 1; else echo 'not running'; fi`),
 		stepLine('temporary files', `for f in /tmp/launcher-* /tmp/hearth-*; do [ -f "$f" ] && [ "$f" != '${UNDO_SCRIPT}' ] && rm -f "$f"; done; if [ ! -d '${media}/apps/usr/palm/applications/org.webosbrew.inputhook' ]; then rm -f /tmp/inputhook /tmp/lginput-hook-*.log /tmp/ezinject-*.log; fi; true`),

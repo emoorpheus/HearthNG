@@ -7,7 +7,7 @@ import {join} from 'node:path';
 const out = new URL('../node_modules/.cache-tvinput-test.mjs', import.meta.url).pathname;
 await build({
 	entryPoints: [new URL('../src/lib/tvinput.ts', import.meta.url).pathname], bundle: true, format: 'esm', outfile: out, platform: 'node', logLevel: 'error',
-	plugins: [{name: 'stub-apps', setup (b) { b.onResolve({filter: /^\.\/apps$/}, () => ({path: 'apps-stub', namespace: 'stub'})); b.onLoad({filter: /.*/, namespace: 'stub'}, () => ({contents: 'export const exec = () => Promise.resolve("");', loader: 'js'})); }}]
+	plugins: [{name: 'stub-apps', setup (b) { b.onResolve({filter: /^\.\/apps$/}, () => ({path: 'apps-stub', namespace: 'stub'})); b.onLoad({filter: /.*/, namespace: 'stub'}, () => ({contents: 'export const exec = () => Promise.resolve(""); export const shellQuote = (v) => "\'" + String(v).replace(/\'/g, "\'\\\\\'\'") + "\'";', loader: 'js'})); }}]
 });
 const t = await import(out);
 let fail = 0;

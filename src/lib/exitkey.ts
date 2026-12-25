@@ -22,7 +22,7 @@ export function keepExitKey (sys: WebOSSystemWindow | undefined = (window.webOSS
 	}
 }
 
-const KNOWN = new Set<number>(Object.values(KEY));
+const KNOWN = new Set<number>(Object.keys(KEY).map((k) => (KEY as Record<string, number>)[k]));
 /** At most this many other key codes are logged per run. */
 export const OTHER_KEYS_LOGGED = 6;
 

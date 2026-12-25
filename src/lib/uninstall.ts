@@ -54,7 +54,7 @@ export type UninstallResult = 'removed' | 'still-installed' | 'failed';
  *  the app is really gone. Everything the TV says is also written to UNINSTALL_LOG. Throws for a bad ID. */
 export function uninstallCommand (id: string): string {
 	if (!ID_PATTERN.test(id)) throw new Error('Invalid app id');
-	const present = `luna-send -n 1 luna://com.webos.applicationManager/getAppInfo "{\\"id\\":\\"$ID\\"}" 2>/dev/null | grep -q '"returnValue":true'`;
+	const present = `luna-send -n 1 luna://com.webos.applicationManager/getAppInfo "{\\"id\\":\\"$ID\\"}" 2>/dev/null | grep -q '"returnValue"[[:space:]]*:[[:space:]]*true'`;
 	const remove = (service: string) => `luna-send -w 20000 -n 1 luna://com.webos.appInstallService/${service} "{\\"id\\":\\"$ID\\",\\"subscribe\\":false}" >> "$LOG" 2>&1; sleep 2`;
 	return [
 		`ID='${id}'`,

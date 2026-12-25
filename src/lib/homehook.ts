@@ -2,15 +2,12 @@
 // TV brings LG Home to the front. The launcher writes the scripts itself, so there is nothing to copy
 // by hand. Nothing is replaced. See homehookcmd.ts for the commands and src/homehook for the scripts.
 
-import applySh from '../homehook/apply.sh?raw';
-import diagnoseSh from '../homehook/diagnose.sh?raw';
-import guardSh from '../homehook/guard.sh?raw';
-import stockSh from '../homehook/stock.sh?raw';
-import stopSh from '../homehook/stop.sh?raw';
-import watchSh from '../homehook/watch.sh?raw';
-import {exec} from './apps';
+import {exec, shellQuote} from './apps';
+import {detached} from './fdclean';
 import {classifyFailure, failureReason} from './failure';
+import {loadHelpers} from './helpertext';
 import {isWebOS} from './luna';
+import {isAppId} from './poweroncmd';
 import {t as tt} from '../i18n';
 import {
 	ALIVE_FILE, APPLY_COMMAND, HOOK_VERSION, installSteps, lastLine, OPENING_FILE, parseExit, parseHookResult,
@@ -19,11 +16,6 @@ import {
 } from './homehookcmd';
 
 export type {HookResult, HookStatus};
-
-// The TV's shell reads a carriage return as part of the word ("then\r"), so scripts from a Windows checkout would fail
-// with "syntax error". Always send them with plain line ends (idea from pull request #6, ganondorft).
-const lf = (text: string): string => text.replace(/\r\n?/g, '\n');
-const FILES = {watchSh: lf(watchSh), applySh: lf(applySh), stockSh: lf(stockSh), diagnoseSh: lf(diagnoseSh), guardSh: lf(guardSh), stopSh: lf(stopSh)};
 
 export function getHookStatus (): Promise<HookStatus | null> {
 	if (!isWebOS()) return Promise.resolve(null);
@@ -42,20 +34,29 @@ export interface HookOutcome {
  *  (a newer helper after an update) the files are rewritten and an emergency exit stays on ('stopped'). */
 export function installHomeHook (resume: boolean = false): Promise<HookOutcome> {
 	if (!isWebOS()) return Promise.resolve({result: 'failed', detail: tt('homehook.notRunningOnATv')});
-	const steps = installSteps(FILES, {resume});
-	const run = (i: number): Promise<HookOutcome> => {
-		const step = steps[i];
-		return exec(withStatus(step.command), 15000).then(
-			(output): HookOutcome | Promise<HookOutcome> => {
-				if (i === steps.length - 1) return {result: parseHookResult(output), detail: lastLine(output)};
-				const code = parseExit(output);
-				if (code !== 0) return {result: 'failed', detail: `${step.name}: ${lastLine(output) || 'exit ' + code}`};
-				return run(i + 1);
-			},
-			(error: Error): HookOutcome => ({result: 'failed', detail: `${step.name}: ${failureReason(classifyFailure(error), error && error.message ? error.message : '')}`})
-		);
-	};
-	return run(0).then((outcome) => (outcome.result === 'applied' || outcome.result === 'stopped') ? outcome : removeHomeHook().then(() => outcome));
+	return loadHelpers({
+		watchSh: 'homehook/watch.sh',
+		applySh: 'homehook/apply.sh',
+		stockSh: 'homehook/stock.sh',
+		diagnoseSh: 'homehook/diagnose.sh',
+		guardSh: 'homehook/guard.sh',
+		stopSh: 'homehook/stop.sh'
+	}).then((files): Promise<HookOutcome> => {
+		const steps = installSteps(files, {resume});
+		const run = (i: number): Promise<HookOutcome> => {
+			const step = steps[i];
+			return exec(withStatus(step.command), 15000).then(
+				(output): HookOutcome | Promise<HookOutcome> => {
+					if (i === steps.length - 1) return {result: parseHookResult(output), detail: lastLine(output)};
+					const code = parseExit(output);
+					if (code !== 0) return {result: 'failed', detail: `${step.name}: ${lastLine(output) || 'exit ' + code}`};
+					return run(i + 1);
+				},
+				(error: Error): HookOutcome => ({result: 'failed', detail: `${step.name}: ${failureReason(classifyFailure(error), error && error.message ? error.message : '')}`})
+			);
+		};
+		return run(0).then((outcome) => (outcome.result === 'applied' || outcome.result === 'stopped') ? outcome : removeHomeHook().then(() => outcome));
+	}, (error: Error): HookOutcome => ({result: 'failed', detail: failureReason(classifyFailure(error), error && error.message ? error.message : '')}));
 }
 
 export interface Reapplied extends HookOutcome {
@@ -131,9 +132,9 @@ export function launchParams (): string {
 
 /** Tells the helper an app launch was initiated (prevents false empty-screen takeover during cold start). */
 export function markOpeningApp (appId: string): void {
-	if (!isWebOS()) return;
+	if (!isWebOS() || !isAppId(appId)) return;
 	const parts = [
-		`_up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null); echo "\${_up%%.*}:${appId}" > '${OPENING_FILE}'`,
+		`_up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null); printf '%s:%s\\n' "\${_up%%.*}" ${shellQuote(appId)} > '${OPENING_FILE}'`,
 		`touch '${ALIVE_FILE}'`
 	];
 	exec(parts.join('; '), 2000).catch(() => undefined);
@@ -160,7 +161,7 @@ export function markAliveSoon (note?: string, repeat: boolean = true): void {
 	const parts = [`touch '${ALIVE_FILE}'`];
 	if (repeat) parts.push(`rm -f '${OPENING_FILE}' 2>/dev/null`);
 	if (note) parts.push(`echo "${logText(note)}" >> ${LOG_FILE}`);
-	if (repeat) parts.push(`( nohup sh -c "sleep 1; touch '${ALIVE_FILE}'; sleep 1; touch '${ALIVE_FILE}'" >/dev/null 2>&1 </dev/null & )`);
+	if (repeat) parts.push(detached(`sh -c "sleep 1; touch '${ALIVE_FILE}'; sleep 1; touch '${ALIVE_FILE}'"`));
 	exec(parts.join('; '), 4000).catch(() => undefined);
 }
 

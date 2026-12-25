@@ -116,7 +116,7 @@ const OURS = `{ [ -f '${OVERRIDE_FILE}' ] && { [ ! -s '${OVERRIDE_FILE}' ] || gr
  *  installed. An app removed while the copy names it is still what the power button opens (until the second restart:
  *  the start-up check runs after bootd has read the copy); on webOS 10.3.0 the TV then opened LG's Apps store, which
  *  showed error -102 (2026-11-04). Only a clear "exist":false counts: no answer lists nothing. */
-const MISSING_CHECK = `for a in $(cut -d+ -f1 '${LOADED_FILE}' 2>/dev/null) $(sed -n 's/.*"remoteKey": *"\\([A-Za-z0-9._-]*\\)".*/\\1/p' '${OVERRIDE_FILE}' 2>/dev/null | head -n 1); do [ "$a" = stock ] && continue; r=$(luna-send -n 1 luna://com.webos.applicationManager/getAppLoadStatus "{\\"appId\\":\\"$a\\"}" 2>/dev/null); case "$r" in *'"exist":false'*) echo "missing=$a" ;; esac; done`;
+const MISSING_CHECK = `for a in $(cut -d+ -f1 '${LOADED_FILE}' 2>/dev/null) $(sed -n 's/.*"remoteKey"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9._-]*\\)".*/\\1/p' '${OVERRIDE_FILE}' 2>/dev/null | head -n 1); do [ "$a" = stock ] && continue; r=$(luna-send -n 1 luna://com.webos.applicationManager/getAppLoadStatus "{\\"appId\\":\\"$a\\"}" 2>/dev/null); if printf '%s' "$r" | grep -q '"exist"[[:space:]]*:[[:space:]]*false'; then echo "missing=$a"; fi; done`;
 
 /** One command for everything Settings shows. Lines of key=value, then the copy itself after SEPARATOR. */
 export const STATUS_COMMAND = [

@@ -1,6 +1,6 @@
 // Tests for src/lib/themecmd.ts (P79: loading a theme zip: commands and parsers).   Run: npm test
 import {build} from 'esbuild';
-import {execSync} from 'child_process';
+import {execSync, execFileSync} from 'child_process';
 import fs from 'fs';
 const out = new URL('../node_modules/.cache-themecmd-test.mjs', import.meta.url).pathname;
 await build({entryPoints: [new URL('../src/lib/themecmd.ts', import.meta.url).pathname], bundle: true, format: 'esm', outfile: out, platform: 'node', logLevel: 'error'});
@@ -57,6 +57,52 @@ try {
 	const i3 = c.parseInspect(sh(c.inspectCommand('/tmp/hearth-notzip.zip')));
 	eq(Object.keys(i3.entries).length, 0, 'a file that is not a zip has no entries');
 	fs.unlinkSync('/tmp/hearth-notzip.zip');
+
+	// security tests: ../evil, /etc/passwd, control chars, unparsed lines, symlink zip, over-limit total size
+	const secDir = fs.mkdtempSync('/tmp/hearth-tsec-');
+	const mkZip = (name, pyBody) => {
+		const target = secDir + '/' + name;
+		execFileSync('python3', ['-c', `import zipfile\nz = zipfile.ZipFile(${JSON.stringify(target)}, "w", zipfile.ZIP_DEFLATED)\n${pyBody}\nz.close()`]);
+		return target;
+	};
+	// 1. ../evil traversal
+	const zTrav = mkZip('trav.zip', 'z.writestr("manifest.json", \'{"format":1,"name":"x"}\')\nz.writestr("../evil.png", b"bad")');
+	const iTrav = c.parseInspect(sh(c.inspectCommand(zTrav)));
+	eq(Object.keys(iTrav.entries).length, 0, 'traversal zip (../evil) rejected by parseInspect');
+	const eTrav = c.parseExtract(sh(c.extractCommand(zTrav, 'unzip')));
+	eq(eTrav.ok, false, 'traversal zip (../evil) rejected by extractCommand');
+	eq(fs.existsSync(secDir + '/evil.png') || fs.existsSync('/tmp/evil.png'), false, 'traversal zip did not write outside temp dir');
+
+	// 2. /etc/passwd absolute path
+	const zAbs = mkZip('abs.zip', 'z.writestr("manifest.json", \'{"format":1,"name":"x"}\')\nz.writestr("/etc/passwd", b"bad")');
+	const iAbs = c.parseInspect(sh(c.inspectCommand(zAbs)));
+	eq(Object.keys(iAbs.entries).length, 0, 'absolute path zip (/etc/passwd) rejected by parseInspect');
+	const eAbs = c.parseExtract(sh(c.extractCommand(zAbs, 'unzip')));
+	eq(eAbs.ok, false, 'absolute path zip (/etc/passwd) rejected by extractCommand');
+
+	// 3. symlink zip
+	const zSym = mkZip('sym.zip', 'z.writestr("manifest.json", \'{"format":1,"name":"x"}\')\nzi = zipfile.ZipInfo("link.png")\nzi.create_system = 3\nzi.external_attr = (0o120777 << 16)\nz.writestr(zi, "/etc/passwd")');
+	const eSym = c.parseExtract(sh(c.extractCommand(zSym, 'unzip')));
+	eq(eSym.ok, false, 'symlink zip rejected by extractCommand');
+	eq(fs.existsSync(c.THEME_WORK + '/link.png'), false, 'symlink zip cleans up work dir');
+
+	// 4. over-limit total uncompressed size (> 32 MB = 33554432 bytes)
+	const zBig = mkZip('big.zip', 'z.writestr("manifest.json", \'{"format":1,"name":"x"}\')\nz.writestr("a.png", b"\\x00" * 17000000)\nz.writestr("b.png", b"\\x00" * 17000000)');
+	const iBig = c.parseInspect(sh(c.inspectCommand(zBig)));
+	eq(Object.keys(iBig.entries).length, 0, 'over-limit (>32 MB total) zip rejected by parseInspect');
+	const eBig = c.parseExtract(sh(c.extractCommand(zBig, 'unzip')));
+	eq(eBig.ok, false, 'over-limit (>32 MB total) zip rejected by extractCommand');
+	eq(fs.existsSync(c.THEME_WORK + '/a.png'), false, 'over-limit zip was not extracted');
+
+	// 5. control chars and suspicious unparsed lines in parseInspect
+	eq(Object.keys(c.parseInspect('@@TOOL unzip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n      10  2026-10-30 10:00   a\x07b.png\n---------                     -------\n      10                     1 file\n@@END\n').entries).length, 0, 'control char entry rejected by parseInspect');
+	eq(Object.keys(c.parseInspect('@@TOOL unzip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n      10  2026-10-30 10:00   ok.png\nweird unparsed line\n---------                     -------\n      10                     1 file\n@@END\n').entries).length, 0, 'unparsed entry line rejected by parseInspect');
+
+	// 6. STORE_COMMAND checks for symlinks and uses cp -PR
+	eq(c.STORE_COMMAND.includes('find ') && c.STORE_COMMAND.includes('-type l') && c.STORE_COMMAND.includes('cp -PR'), true, 'STORE_COMMAND checks symlinks and copies with cp -PR');
+	eq(c.saveCommand('my-theme').includes('cp -PR') && c.activateCommand('my-theme').includes('cp -PR'), true, 'saveCommand and activateCommand copy with cp -PR');
+
+	sh(`rm -rf ${secDir}`);
 } catch (err) { fail++; console.log('FAIL command run', String(err).slice(0, 300)); }
 sh(c.CLEAN_COMMAND);
 process.exit(fail ? 1 : 0);

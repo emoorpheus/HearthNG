@@ -31,7 +31,7 @@ export const REC_TEXT = [
 	'PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH',
 	'c=${0##*hearth-mapprobe-}; c=${c%.sh}',
 	`echo "$(date +%H:%M:%S) $c hit" >> ${MP_HITS}`,
-	`( sleep 3; a=$(luna-send -n 1 -w 3000 luna://com.webos.service.applicationmanager/getForegroundAppInfo '{}' 2>/dev/null </dev/null | tr -d '\\n' | grep -o '"appId":"[^"]*"' | head -n 1 | cut -d'"' -f4); echo "$(date +%H:%M:%S) $c front \${a:-unknown}" >> ${MP_HITS} ) >/dev/null 2>&1 </dev/null &`,
+	`( sleep 3; a=$(luna-send -n 1 -w 3000 luna://com.webos.applicationManager/getForegroundAppInfo '{}' 2>/dev/null </dev/null | tr -d '\\n' | grep -o '"appId"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | cut -d'"' -f4); echo "$(date +%H:%M:%S) $c front \${a:-unknown}" >> ${MP_HITS} ) >/dev/null 2>&1 </dev/null &`,
 	''
 ].join('\n');
 
@@ -107,9 +107,9 @@ export function settingsCheckScript (keys: string[] = SETTING_KEYS): string {
 		'U=luna://com.webos.settingsservice',
 		`for k in ${keys.join(' ')}; do`,
 		'  r=$(luna-send -n 1 -w 5000 $U/getSystemSettings "{\\"category\\":\\"picture\\",\\"keys\\":[\\"$k\\"]}" 2>&1 </dev/null | tr -d "\\n")',
-		'  v=$(printf "%s" "$r" | grep -o "\\"$k\\":[^,}]*" | head -n 1 | cut -d: -f2-)',
+		'  v=$(printf "%s" "$r" | grep -o "\\"$k\\"[[:space:]]*:[[:space:]]*[^,}]*" | head -n 1 | cut -d: -f2- | sed "s/^[[:space:]]*//")',
 		'  if [ -z "$v" ]; then echo "$k: read failed: $(printf "%s" "$r" | cut -c1-60)"; continue; fi',
-		'  w=$(luna-send -n 1 -w 5000 $U/setSystemSettings "{\\"category\\":\\"picture\\",\\"settings\\":{\\"$k\\":$v}}" 2>&1 </dev/null | tr -d "\\n" | grep -o "\\"returnValue\\":[a-z]*\\|\\"errorText\\":\\"[^\\"]*\\"" | head -n 2 | tr "\\n" " ")',
+		'  w=$(luna-send -n 1 -w 5000 $U/setSystemSettings "{\\"category\\":\\"picture\\",\\"settings\\":{\\"$k\\":$v}}" 2>&1 </dev/null | tr -d "\\n" | grep -o "\\"returnValue\\"[[:space:]]*:[[:space:]]*[a-z]*\\|\\"errorText\\"[[:space:]]*:[[:space:]]*\\"[^\\"]*\\"" | head -n 2 | tr "\\n" " ")',
 		'  echo "$k: read $v, same value written -> ${w:-no answer}"',
 		'done'
 	].join('\n');

@@ -217,7 +217,15 @@
  },
  {
   "file": "lib/bootguardsh.ts",
-  "text": "chmod +x '{}{}'"
+  "text": "HearthNG home screen"
+ },
+ {
+  "file": "lib/bootguardsh.ts",
+  "text": "HearthNG"
+ },
+ {
+  "file": "lib/bootguardsh.ts",
+  "text": "chmod +x {}"
  },
  {
   "file": "lib/bootguardsh.ts",
@@ -326,6 +334,14 @@
  {
   "file": "components/Wallpaper.tsx",
   "text": "still pending on return"
+ },
+ {
+  "file": "lib/tvinput.ts",
+  "text": "HearthNG home screen"
+ },
+ {
+  "file": "lib/tvinput.ts",
+  "text": "HearthNG"
  },
  {
   "file": "components/Wallpaper.tsx",

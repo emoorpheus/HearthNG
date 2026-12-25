@@ -106,19 +106,19 @@ export const OPEN_COMMAND = `sh ${OPEN_SCRIPT}`;
 export const OPEN_MARK = 'open-v2';
 /** P70c: keepAlive is sent only when Hearth is not running. A relaunch of a kept page that carries launch parameters
  *  (keepAlive) made the TV load the page again on every Home press (P70b TV log); a plain launch of a kept page did not. */
+const APP_ID_RE = APP_ID.replace(/\./g, '\\.');
 export const OPEN_SCRIPT_TEXT = [
 	'#!/bin/sh',
 	`# ${OPEN_MARK}: Home button: open Hearth. keepAlive only when Hearth is not in memory (Hearth P70c, experimental). Written by Hearth.`,
 	'PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH',
 	'U=luna://com.webos.applicationManager',
 	'R=$(luna-send -n 1 $U/running \'{}\' 2>/dev/null | tr -d \'\\n\')',
-	`case "$R" in`,
-	`\t*'"id":"${APP_ID}"'*)`,
-	`\t\tluna-send -n 1 $U/launch '{"id":"${APP_ID}"}' >/dev/null 2>&1; form=plain ;;`,
-	'\t*)',
-	`\t\tluna-send -n 1 $U/launch '{"id":"${APP_ID}","keepAlive":true}' >/dev/null 2>&1 || luna-send -n 1 $U/launch '{"id":"${APP_ID}"}' >/dev/null 2>&1; form=keepAlive ;;`,
-	'esac',
-	`e=$(printf '%s' "$R" | grep -o '{[^{}]*"id":"${APP_ID}"[^{}]*}' | head -n 1 | grep -o '"processid":"[0-9]*"')`,
+	`if printf '%s' "$R" | grep -q '"id"[[:space:]]*:[[:space:]]*"${APP_ID_RE}"'; then`,
+	`\tluna-send -n 1 $U/launch '{"id":"${APP_ID}"}' >/dev/null 2>&1; form=plain`,
+	'else',
+	`\tluna-send -n 1 $U/launch '{"id":"${APP_ID}","keepAlive":true}' >/dev/null 2>&1 || luna-send -n 1 $U/launch '{"id":"${APP_ID}"}' >/dev/null 2>&1; form=keepAlive`,
+	'fi',
+	`e=$(printf '%s' "$R" | grep -o '{[^{}]*"id"[[:space:]]*:[[:space:]]*"${APP_ID_RE}"[^{}]*}' | head -n 1 | grep -o '"processid"[[:space:]]*:[[:space:]]*"[0-9]*"')`,
 	'echo "$(date \'+%H:%M:%S\') up=$(cut -d. -f1 /proc/uptime)s keep: home key: asked for Hearth, $form launch (before: ${e:-not running})" >> /tmp/hearth-keep.log',
 	''
 ].join('\n');
