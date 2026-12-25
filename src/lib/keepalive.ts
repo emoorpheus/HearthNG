@@ -13,6 +13,30 @@ import {previousLife} from './lifemark';
 
 const KEY = 'hearth-keepask-v1';
 let askedAt = 0;
+let survivedHideShow = false;
+
+/** Marks that the page survived a real visible -> hidden -> visible cycle, so the TV is keeping it alive. */
+export function markKeepAliveSurvived (): void {
+	survivedHideShow = true;
+}
+
+/** True when launch parameters indicate the app was already launched with keepAlive: true. */
+export function hasKeepAliveParam (raw?: string): boolean {
+	let text = raw;
+	if (text === undefined) {
+		try {
+			const ps = (window as unknown as {PalmSystem?: {launchParams?: string}}).PalmSystem;
+			text = ps && ps.launchParams ? String(ps.launchParams) : '';
+		} catch { return false; }
+	}
+	if (!text) return false;
+	try {
+		const obj = JSON.parse(text);
+		return !!(obj && typeof obj === 'object' && obj.keepAlive === true);
+	} catch {
+		return /"keepAlive"\s*:\s*true\b/.test(text);
+	}
+}
 
 /** Did the launcher ask the TV to relaunch it less than `ms` ago? */
 export function askedRecently (ms: number = 4000): boolean {
@@ -26,6 +50,8 @@ function lastAsk (): number {
 /** Ask for keepAlive (not more than once a minute: if the TV starts the page again because of the request, the new page must not ask again). */
 export function askKeepAlive (): Promise<void> {
 	if (!isWebOS() || document.hidden) return Promise.resolve();
+	if (hasKeepAliveParam()) { log('keep: already launched with keepAlive, not asking again'); return Promise.resolve(); }
+	if (survivedHideShow) { log('keep: already survived hide/show, not asking again'); return Promise.resolve(); }
 	const now = Date.now();
 	if (now - lastAsk() < 60000) { log('keep: asked less than a minute ago, not again'); return Promise.resolve(); }
 	try { localStorage.setItem(KEY, String(now)); } catch { /* ignore */ }

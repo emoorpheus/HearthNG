@@ -14,6 +14,21 @@ const BROWSER_TARGET = 'chrome53';
 // dist/assets/app.legacy.js (ES5 plus polyfills). The page picks the bundle at start (see `classicScriptTag`).
 const LEGACY = !!((globalThis as unknown as {process?: {env: Record<string, string | undefined>}}).process || {env: {}}).env.HEARTH_LEGACY;
 
+const CHROME53_BANNER = `if (!Object.getOwnPropertyDescriptors) Object.getOwnPropertyDescriptors = function(o) { var r = {}; var ks = Object.getOwnPropertyNames(o); if (Object.getOwnPropertySymbols) ks = ks.concat(Object.getOwnPropertySymbols(o)); for (var i = 0; i < ks.length; i++) { var d = Object.getOwnPropertyDescriptor(o, ks[i]); if (d) r[ks[i]] = d; } return r; };`;
+
+/** Prepends the Chrome 53 polyfill in generateBundle, after Vite's esbuild pass hoists `Object.getOwnPropertyDescriptors`. */
+function chrome53Banner (): Plugin {
+	return {
+		name: 'chrome53-banner',
+		enforce: 'post',
+		generateBundle (_options, bundle) {
+			if (LEGACY) return;
+			const chunk = bundle['assets/app.js'];
+			if (chunk && chunk.type === 'chunk') chunk.code = CHROME53_BANNER + '\n' + chunk.code;
+		}
+	};
+}
+
 /** Replaces Vite's module entry tag with a classic loader script that picks the bundle (see below). */
 function classicScriptTag (): Plugin {
 	return {
@@ -21,14 +36,17 @@ function classicScriptTag (): Plugin {
 		enforce: 'post',
 		transformIndexHtml (html) {
 			// The script tag moves to the end of the body, as a small loader: browsers with custom properties (Chrome 49 and
-			// newer, everything from webOS 4 on) get app.js, older ones (webOS 3.x) the ES5 bundle app.legacy.js.
+			// newer, everything from webOS 4 on) get style.css and app.js, older ones (webOS 3.x) only the ES5 bundle app.legacy.js.
 			let entry = './assets/app.js';
+			let cssHref = '';
 			html = html.replace(/<script type="module" crossorigin src="([^"]+)"><\/script>\s*/g, (_all, src: string) => { entry = src; return ''; });
+			html = html.replace(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"[^>]*>\s*/g, (_all, href: string) => { cssHref = href; return ''; });
+			html = html.replace(/<link\b[^>]*href="([^"]+)"[^>]*rel="stylesheet"[^>]*>\s*/g, (_all, href: string) => { cssHref = href; return ''; });
 			const legacy = entry.replace(/app\.js$/, 'app.legacy.js');
-			const loader = `<script>document.write('<script src="' + (window.CSS && CSS.supports && CSS.supports('--a', '0') ? '${entry}' : '${legacy}') + '"><\\/script>');</script>`;
-			return html
-				.replace('</body>', loader + '</body>')
-				.replace(/<link rel="stylesheet" crossorigin href="/g, '<link rel="stylesheet" href="');
+			const modernTags = (cssHref ? `<link rel="stylesheet" href="${cssHref}">` : '') + `<script src="${entry}"><\\/script>`;
+			const legacyTags = `<script src="${legacy}"><\\/script>`;
+			const loader = `<script>document.write(window.CSS && CSS.supports && CSS.supports('--a', '0') ? '${modernTags}' : '${legacyTags}');</script>`;
+			return html.replace('</body>', loader + '</body>');
 		}
 	};
 }
@@ -40,12 +58,13 @@ const WEATHER = !(env && env.env.HEARTH_WEATHER === '0');
 export default defineConfig({
 	define: {__LEGACY__: JSON.stringify(LEGACY), __WEATHER__: JSON.stringify(WEATHER), __NOROOT__: JSON.stringify(!!(env && env.env.HEARTH_NOROOT === '1')), __PROBE__: JSON.stringify(!!(env && env.env.HEARTH_PROBE === '1'))},
 	base: './',            // the app is loaded from a local file path on the TV
-	plugins: [preact(), classicScriptTag()],
+	plugins: [preact(), classicScriptTag(), chrome53Banner()],
 	build: {
 		target: LEGACY ? 'es2015' : BROWSER_TARGET,
 		outDir: LEGACY ? 'dist-legacy' : 'dist',
 		copyPublicDir: !LEGACY,
 		modulePreload: false,
+		cssCodeSplit: false,
 		cssTarget: BROWSER_TARGET,
 		rollupOptions: {
 			output: {

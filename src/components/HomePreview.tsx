@@ -8,6 +8,7 @@ import type {Appearance} from '../screens/Home';
 import type {TimeFormat} from '../lib/clock';
 import type {WeatherView} from '../lib/weather';
 import {LAYOUT} from '../theme/tokens';
+import {memo} from '../lib/memo';
 
 const noop = () => undefined;
 const WATCH_MS = 15000;      // after a settings change the real wallpaper may still be loading its new picture (it waits 3 s without input, then fades): copy it again for this long; later picture changes (a slideshow) are ignored
@@ -18,7 +19,7 @@ const WATCH_MS = 15000;      // after a settings change the real wallpaper may s
  *  p22d (user): it changes only when the user changes a setting: no clock tick (the time is read once when it opens), no timers. The wallpaper is a copy of the
  *  picture layers on screen (no second loader, no second decode); it is copied again when a setting changes and, for WATCH_MS after that, whenever the real
  *  wallpaper element changes (the new picture arriving and fading in). `wallpaperRev` = what the Wallpaper tab changes. The first app is highlighted. */
-export function HomePreview ({items, favourites, appearance, timeFormat, weather, wallpaperRev}: {items: TileModel[]; favourites: string[]; appearance: Appearance; timeFormat: TimeFormat; weather: WeatherView | null; wallpaperRev: string}) {
+export const HomePreview = memo(function HomePreview ({items, favourites, appearance, timeFormat, weather, wallpaperRev}: {items: TileModel[]; favourites: string[]; appearance: Appearance; timeFormat: TimeFormat; weather: WeatherView | null; wallpaperRev: string}) {
 	const box = useRef<HTMLDivElement>(null);
 	const bg = useRef<HTMLDivElement>(null);
 	const [scale, setScale] = useState(0);
@@ -43,7 +44,7 @@ export function HomePreview ({items, favourites, appearance, timeFormat, weather
 		const watch = Observer ? new Observer(() => { if (Date.now() - changed.current < WATCH_MS) draw(); }) : null;
 		if (watch) watch.observe(live, {attributes: true, subtree: true, attributeFilter: ['class', 'style']});
 		return () => { if (watch) watch.disconnect(); clear(); };
-	}, [appearance, wallpaperRev, scale > 0]);          // again when a look or wallpaper setting changes (a theme brings its own veil and shade); and once the strip exists (p28a: it is drawn only after the first width measure, so the first run found no holder and the picture showed only after a change)
+	}, [wallpaperRev, scale > 0]);          // again when a wallpaper/theme setting changes (a theme brings its own veil and shade); and once the strip exists (p28a: it is drawn only after the first width measure, so the first run found no holder and the picture showed only after a change)
 
 	const split = favouriteSplit(items, (item) => item.key, favourites);
 	const favN = split.favourites;
@@ -87,4 +88,4 @@ export function HomePreview ({items, favourites, appearance, timeFormat, weather
 			)}
 		</div>
 	);
-}
+});

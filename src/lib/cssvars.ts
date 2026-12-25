@@ -154,6 +154,36 @@ const rootVars: Record<string, string> = {};
 const scopes: Record<string, Record<string, string>> = {};
 const sheets: Record<string, HTMLStyleElement> = {};
 const written: Record<string, string> = {};
+let batchDepth = 0;
+let batchDirty = false;
+
+function scheduleEmit (): void {
+	if (!started) return;
+	if (batchDepth > 0) { batchDirty = true; return; }
+	emitAll();
+}
+
+function sameVars (a: Record<string, string> | undefined, b: Record<string, string>): boolean {
+	if (!a) { for (const _k in b) return false; return true; }
+	for (const k in a) if (a[k] !== b[k]) return false;
+	for (const k in b) if (a[k] !== b[k]) return false;
+	return true;
+}
+
+/** Legacy build only: batches root/scope variable updates inside `fn` so `emitAll()` runs once at the end. */
+export function batchLegacyVars (fn: () => void): void {
+	if (!LEGACY) { fn(); return; }
+	batchDepth++;
+	try {
+		fn();
+	} finally {
+		batchDepth--;
+		if (batchDepth === 0 && batchDirty) {
+			batchDirty = false;
+			if (started) emitAll();
+		}
+	}
+}
 
 function declText (d: Decl, value: string): string {
 	let s = d.prop + ':' + value + ';';
@@ -214,6 +244,12 @@ export function startLegacyVars (css: string): void {
 		const el = old[i];
 		if (!el.id && (el.textContent || '').length > 2000 && el.parentNode) el.parentNode.removeChild(el);
 	}
+	const links = document.querySelectorAll('link[rel="stylesheet"]');
+	for (let i = 0; i < links.length; i++) {
+		const link = links[i] as HTMLLinkElement;
+		link.disabled = true;
+		if (link.parentNode) link.parentNode.removeChild(link);
+	}
 }
 
 /** Properties for the whole page. Names include the leading "--". */
@@ -226,7 +262,7 @@ export function setRootVars (vars: Record<string, string>): void {
 	let changed = false;
 	for (const k in vars) if (rootVars[k] !== vars[k]) { rootVars[k] = vars[k]; changed = true; }
 	if (!changed || !started) return;
-	emitAll();
+	scheduleEmit();
 }
 
 export interface VarScope {
@@ -247,10 +283,9 @@ export function varScope (name: string, vars: Vars): VarScope {
 		for (const k in clean) css += (css ? ';' : '') + k + ':' + clean[k];
 		return {cls: '', css, obj: clean};
 	}
-	const before = JSON.stringify(scopes[name] || {});
-	if (JSON.stringify(clean) !== before) {
+	if (!sameVars(scopes[name], clean)) {
 		scopes[name] = clean;
-		if (started) emitAll();
+		scheduleEmit();
 	}
 	return {cls: 'vs-' + name, css: '', obj: {}};
 }

@@ -1,4 +1,5 @@
 import {useLayoutEffect, useRef} from 'preact/hooks';
+import {useClock} from '../hooks/useClock';
 import {dateFontPx, formatDate, timeParts, weatherFontPx, type TimeFormat} from '../lib/clock';
 import type {ClockConfig} from '../lib/storage';
 import {colorInfo, inkIsDark, validInk} from '../lib/clockcolor';
@@ -6,12 +7,15 @@ import {CLOCK_FONT_IDS, fontFamily, nearestWeight} from '../lib/clockfont';
 import type {WeatherView} from '../lib/weather';
 import {RangeGlyph, WeatherGlyph} from './Glyph';
 import {varScope} from '../lib/cssvars';
+import {memo} from '../lib/memo';
 
 /** The clock: the time (with a small AM/PM beside it in 12-hour mode) and the date.
  *  Size, thickness, colour, position and what is shown all come from the settings. */
-export function Clock ({now, format, config, weather}: {now: Date; format: TimeFormat; config: ClockConfig; weather?: WeatherView | null}) {
+export const Clock = memo(function Clock ({now, paused, format, config, weather}: {now?: Date; paused?: boolean; format: TimeFormat; config: ClockConfig; weather?: WeatherView | null}) {
 	const ref = useRef<HTMLDivElement>(null);
-	const {time, period} = timeParts(now, format);
+	const ticked = useClock(!!now || !!paused);
+	const current = now || ticked;
+	const {time, period} = timeParts(current, format);
 	const size = config.size;
 	const info = colorInfo(config.color);
 	const ink = validInk(config.ink);          // P100: a theme's own ink wins over the colour choice
@@ -42,6 +46,8 @@ export function Clock ({now, format, config, weather}: {now: Date; format: TimeF
 	for (const k in scope.obj) style[k] = scope.obj[k];
 	if (config.opacity < 100) style.opacity = String(config.opacity / 100);
 	const classes = [scope.cls, 'clock', dark && 'clock--dark', !config.shadow && 'clock--noshadow', config.align === 'left' && 'clock--left', config.align === 'right' && 'clock--right'].filter(Boolean).join(' ');
+	const dateText = config.showDate ? formatDate(current, config.dateFormat) : '';
+	const weatherKey = weather ? `${weather.icon}|${weather.city || ''}|${weather.main}|${weather.high || ''}|${weather.low || ''}` : '';
 	// p9: centre/right-align with a whole-pixel margin instead of CSS translateX(-50%), so OLED shift and WidgetPreview scale stay crisp
 	useLayoutEffect(() => {
 		const fit = () => {
@@ -55,7 +61,7 @@ export function Clock ({now, format, config, weather}: {now: Date; format: TimeF
 		const fonts = (document as {fonts?: {ready?: Promise<unknown>}}).fonts;
 		if (fonts && fonts.ready) fonts.ready.then(() => { if (alive) fit(); });
 		return () => { alive = false; };
-	});
+	}, [time, period, config.showPeriod, config.align, config.size, config.font, config.weight, dateText, config.dateFont, config.dateSize, config.dateWeight, weatherKey, config.weatherFont, config.weatherSize, config.weatherWeight]);
 	return (
 		<div ref={ref} class={classes} style={style}>
 			{scrimBg && <div class="clock__scrim" style={{background: scrimBg}} />}
@@ -66,7 +72,7 @@ export function Clock ({now, format, config, weather}: {now: Date; format: TimeF
 				)}
 			</div>
 			{config.showDate && (
-				<div class="clock__date" style={sideStyle(config.dateFont, config.dateSize, dateFontPx(size), config.dateWeight, Math.round(size * 0.16))}>{formatDate(now, config.dateFormat)}</div>
+				<div class="clock__date" style={sideStyle(config.dateFont, config.dateSize, dateFontPx(size), config.dateWeight, Math.round(size * 0.16))}>{dateText}</div>
 			)}
 			{weather && (
 				<div class="clock__weather" style={sideStyle(config.weatherFont, config.weatherSize, weatherFontPx(size), config.weatherWeight, Math.round(size * 0.1))}>
@@ -80,4 +86,4 @@ export function Clock ({now, format, config, weather}: {now: Date; format: TimeF
 			)}
 		</div>
 	);
-}
+});

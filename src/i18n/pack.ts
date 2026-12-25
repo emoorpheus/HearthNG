@@ -29,9 +29,25 @@ function readKept (): Kept | null {
 	const raw = read(PACK_KEY);
 	return raw && typeof raw.name === 'string' && raw.strings && typeof raw.strings === 'object' ? raw as Kept : null;
 }
+let bundledCacheRaw: string | null | undefined;
+let bundledCache: Bundled | null = null;
+function clearBundledCache (): void { bundledCacheRaw = undefined; bundledCache = null; }
+function saveBundled (entry: Bundled): void {
+	const json = JSON.stringify(entry);
+	localStorage.setItem(BUNDLED_KEY, json);
+	bundledCacheRaw = json;
+	bundledCache = entry;
+}
 function readBundled (): Bundled | null {
-	const raw = read(BUNDLED_KEY);
-	return raw && typeof raw.code === 'string' && raw.strings && typeof raw.strings === 'object' ? raw as Bundled : null;
+	let rawStr: string | null = null;
+	try { rawStr = localStorage.getItem(BUNDLED_KEY); } catch (e) { return null; }
+	if (rawStr === bundledCacheRaw) return bundledCache;
+	bundledCacheRaw = rawStr;
+	if (!rawStr) { bundledCache = null; return null; }
+	let raw: any = null;
+	try { raw = JSON.parse(rawStr); } catch (e) { bundledCache = null; return null; }
+	bundledCache = raw && typeof raw.code === 'string' && raw.strings && typeof raw.strings === 'object' ? raw as Bundled : null;
+	return bundledCache;
 }
 /** Name of the kept own file, or '' when none is kept. */
 export function packName (): string { const k = readKept(); return k ? k.name : ''; }
@@ -91,7 +107,7 @@ export function loadBundled (code: string): Promise<boolean> {
 		const s = document.createElement('script');
 		const done = (ok: boolean) => { w.__hearthLang = undefined; if (s.parentNode) s.parentNode.removeChild(s); resolve(ok); };
 		w.__hearthLang = (c: string, strings: Record<string, string>) => {
-			try { if (c === code && strings && typeof strings === 'object') localStorage.setItem(BUNDLED_KEY, JSON.stringify({code, v: bundledVersion(code), strings})); } catch (e) { /* reported as not loaded */ }
+			try { if (c === code && strings && typeof strings === 'object') saveBundled({code, v: bundledVersion(code), strings}); } catch (e) { clearBundledCache(); /* reported as not loaded */ }
 		};
 		s.onload = () => done(bundledReady(code));
 		s.onerror = () => done(false);

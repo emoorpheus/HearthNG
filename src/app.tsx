@@ -56,7 +56,7 @@ import {applyPreload} from './lib/preload';
 import {applyKeepReady, readKeepList, readKeepStatus} from './lib/keepready';
 import {cleanupDone, cleanupOldBlock} from './lib/noupdate';
 import {KEEP_WARNING, keepMessage, keepProblemText, statusMatches} from './lib/keepreadycmd';
-import {askKeepAlive, askedRecently} from './lib/keepalive';
+import {askKeepAlive, askedRecently, markKeepAliveSurvived} from './lib/keepalive';
 import {hidePointerOnForeground, startPointerGuard} from './lib/pointer';
 import {keepExitKey, logOtherKeys} from './lib/exitkey';
 import {startLogFile, writeReport, previousRunLines} from './lib/logfile';
@@ -120,11 +120,15 @@ const MISC_TILES: TileModel[] = [
 	{key: MISC.settings, get label () { return tt('app.hearthSettings'); }, glyph: 'gear'}
 ];
 
-export function App () {
+function setHtmlClass (el: DOMTokenList, name: string, on: boolean): void {
+	if (el.contains(name) !== on) { if (on) el.add(name); else el.remove(name); }
+}
+
+export function App ({initialConfig}: {initialConfig?: UserConfig} = {}) {
 	// W2: Hearth was left while listening for buttons (the user pressed Home) and starts again within the window: back to the button screen, which finishes the mapping and shows its pop-up
 	const [screen, setScreen] = useState<Screen>(() => (listening(resumeListening()) ? 'homekey' : 'home'));
 	const settingsOpen = screen !== 'home';   // Settings stays open under its sub-screens (editor, pickers)
-	const [config, setConfig] = useState<UserConfig>(loadConfig);
+	const [config, setConfig] = useState<UserConfig>(() => initialConfig || loadConfig());
 	applyLanguage(config.language);       // T2b: the texts follow the saved language (cheap when nothing changed; a loaded pack was already applied at start-up)
 	const [apps, setApps] = useState<AppEntry[]>(cachedApps);      // last known list: the row is drawn at once
 	const statsRef = useRef<SystemStats | null>(null);
@@ -138,6 +142,7 @@ export function App () {
 	const [wakes, setWakes] = useState(0);                    // counts each return to the front (Home pressed)
 	const [homeResets, setHomeResets] = useState(0);          // p22b: counts only the genuine returns (back from another app, TV start); only these put the highlight back at its start
 	const wasHidden = useRef(document.hidden);
+	const everVisible = useRef(!document.hidden);
 	const screenRef = useRef<Screen>(screen);                // p24: the effect below runs once, so it reads the open screen here
 	screenRef.current = screen;
 	const homeKeyAt = useRef(0);                              // p33e: when a Home key last reached the page
@@ -232,7 +237,7 @@ export function App () {
 			log(`home: no app opened since boot: ${opened ? 'no (marker found)' : skip ? 'yes, but one was opened just now' : 'yes, first app'} (page age ${Math.round(performance.now() / 1000)} s)${!opened && !skip && keyedSinceStart.current ? ' (a key was pressed already: highlight left)' : ''}`);
 			if (opened || skip) return;
 			bootFirst.current = true;
-			if (!keyedSinceStart.current) setWakes((n) => n + 1);          // put the highlight on the first app now (nothing has been pressed yet)
+			if (!keyedSinceStart.current) setHomeResets((n) => n + 1);          // put the highlight on the first app now (nothing has been pressed yet)
 		}, () => off);
 		return () => { off = true; document.removeEventListener('keydown', onKey, true); };
 	}, []);
@@ -241,15 +246,19 @@ export function App () {
 	useEffect(() => {
 		if (!isWebOS()) return undefined;
 		const noHelper = !config.replaceHome && !config.samHome;
-		const frame = window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-			const began = window.performance && window.performance.timing ? window.performance.timing.navigationStart : 0;
-			if (noHelper) {          // P94: no helper (non-root): the line goes to the Debug tab and the last starts are kept
-				if (began) noteFirstScreen(`${Date.now() - began} ms after the page started (hidden: ${document.hidden}) launch: ${launchParams()} | ${previousLife()} | ${startupSplit()}`);
-				return;
-			}
-			markAliveSoon(began ? `launcher: first screen ${Date.now() - began} ms after the page started (hidden: ${document.hidden}) launch: ${launchParams()} | keep: ${config.keepReady ? 'on' : 'off'} | ${previousLife()} | ${startupSplit()}` : undefined);
-		}));
-		return () => window.cancelAnimationFrame(frame);
+		let frame1 = 0;
+		let frame2 = 0;
+		frame1 = window.requestAnimationFrame(() => {
+			frame2 = window.requestAnimationFrame(() => {
+				const began = window.performance && window.performance.timing ? window.performance.timing.navigationStart : 0;
+				if (noHelper) {          // P94: no helper (non-root): the line goes to the Debug tab and the last starts are kept
+					if (began) noteFirstScreen(`${Date.now() - began} ms after the page started (hidden: ${document.hidden}) launch: ${launchParams()} | ${previousLife()} | ${startupSplit()}`);
+					return;
+				}
+				markAliveSoon(began ? `launcher: first screen ${Date.now() - began} ms after the page started (hidden: ${document.hidden}) launch: ${launchParams()} | keep: ${config.keepReady ? 'on' : 'off'} | ${previousLife()} | ${startupSplit()}` : undefined);
+			});
+		});
+		return () => { window.cancelAnimationFrame(frame1); window.cancelAnimationFrame(frame2); };
 	}, []);
 
 	// While LG preloaded apps are switched off (Settings -> System -> Memory): tell the TV's preload manager again, a few seconds
@@ -267,7 +276,15 @@ export function App () {
 		const a = config.fadeStrength / 100;
 		setRootVars({'--fade-display': a > 0 ? 'block' : 'none', '--fade-height': `${config.fadeHeight}%`, '--fade-a': String(a), '--fade-b': (a * 0.55).toFixed(3), '--fade-c': (a * 0.2).toFixed(3)});
 	}, [config.fadeStrength, config.fadeHeight]);
-	useEffect(() => { applyTheme(config.theme); applyBackground(config.background, THEMES[config.theme], config.wallpaper.mode === 'gradient', config.wallpaperOpacity); }, [config.theme, config.background, config.wallpaper.mode, config.wallpaperOpacity]);
+	const didInitLook = useRef(false);
+	useEffect(() => {
+		if (!didInitLook.current) {
+			didInitLook.current = true;
+			if (initialConfig) return;
+		}
+		applyTheme(config.theme);
+		applyBackground(config.background, THEMES[config.theme], config.wallpaper.mode === 'gradient', config.wallpaperOpacity);
+	}, [config.theme, config.background, config.wallpaper.mode, config.wallpaperOpacity]);
 	// P77 Icon colour: overrides the shape colours of the mono styles after the theme's own; Follow theme re-applies the theme (once, only after an override).
 	const inkOverridden = useRef(false);
 	useEffect(() => {
@@ -303,26 +320,22 @@ export function App () {
 			showToast(unsaved ? tt('app.themeTakenOffIt') : tt('app.themeTakenOff'));
 		});
 	}, [config.themeSel]);   // eslint-disable-line react-hooks/exhaustive-deps
-	// HearthNG: Look -> Icon outline off; Look -> Name only under the selected icon (with Show app names on)
-	useEffect(() => { document.documentElement.classList.toggle('no-tile-frame', !config.tileFrame); }, [config.tileFrame]);
-	useEffect(() => { document.documentElement.classList.toggle('labels-on-focus', config.showLabels && config.labelsOnFocus); }, [config.showLabels, config.labelsOnFocus]);
-	// OLED pure black (HearthNG): html.oled-black = theme OLED black; html.oled-bare = and the background is the theme's own #000
-	// (built-in, no photo), so the gradient, the shades and the text shadow would draw black on black (rules: end of global.css)
-	useEffect(() => {
-		const el = document.documentElement.classList;
-		el.toggle('oled-black', config.theme === 'black');
-		el.toggle('oled-bare', config.theme === 'black' && config.background === 'theme' && config.wallpaper.mode === 'gradient');
-	}, [config.theme, config.background, config.wallpaper.mode]);
+	// HearthNG: Look -> Icon outline off; Look -> Name only under the selected icon (with Show app names on);
+	// OLED pure black (HearthNG): html.oled-black = theme OLED black; html.oled-bare = and the background is the theme's own #000.
+	// main.tsx sets the same classes before the first render, so setHtmlClass skips redundant DOM writes on mount.
 	const iconStyle = effectiveIconStyle(config.iconStyle, config.theme);          // Accent mono is not offered in OLED black
-	useEffect(() => { document.documentElement.classList.toggle('look-minimal', config.minimal || iconStyle === 'glyph'); }, [config.minimal, iconStyle]);   // W1: Glyph uses Minimal's focus (larger only, no ring)
-	// Dark mono icons: the tile background and the shape colour come from the theme (OLED black: pure #000, pixels off)
 	useEffect(() => {
 		const el = document.documentElement.classList;
-		el.toggle('mono', isMonoStyle(iconStyle));
-		for (const k of ['soft', 'accent', 'gradient', 'glyph']) el.toggle(`mono-${k}`, iconStyle === k);
-		el.toggle('tinted', iconStyle === 'tinted');
-		el.toggle('mono-light', config.iconLight && hasLightTile(iconStyle));          // P59b: light tile, dark shape
-	}, [iconStyle, config.iconLight]);
+		setHtmlClass(el, 'no-tile-frame', !config.tileFrame);
+		setHtmlClass(el, 'labels-on-focus', config.showLabels && config.labelsOnFocus);
+		setHtmlClass(el, 'oled-black', config.theme === 'black');
+		setHtmlClass(el, 'oled-bare', config.theme === 'black' && config.background === 'theme' && config.wallpaper.mode === 'gradient');
+		setHtmlClass(el, 'look-minimal', config.minimal || iconStyle === 'glyph');   // W1: Glyph uses Minimal's focus (larger only, no ring)
+		setHtmlClass(el, 'mono', isMonoStyle(iconStyle));
+		for (const k of ['soft', 'accent', 'gradient', 'glyph']) setHtmlClass(el, `mono-${k}`, iconStyle === k);
+		setHtmlClass(el, 'tinted', iconStyle === 'tinted');
+		setHtmlClass(el, 'mono-light', config.iconLight && hasLightTile(iconStyle));          // P59b: light tile, dark shape
+	}, [config.tileFrame, config.showLabels, config.labelsOnFocus, config.theme, config.background, config.wallpaper.mode, config.minimal, iconStyle, config.iconLight]);
 
 	useEffect(() => { log(`HearthNG ${HEARTH_VERSION} (Hearth ${UPSTREAM_VERSION}) started${NOROOT_MOCK ? ' (MOCK NON-ROOT TEST BUILD: root calls are disabled)' : ''}`); return startLogFile(TIMING.backgroundWorkMs + 1000); }, []);
 
@@ -551,7 +564,7 @@ export function App () {
 		};
 		// Not needed to draw the home screen, and it is a lot of work for the TV (a shell command and the icons), so
 		// it waits until the launcher has been up for a few seconds (at once only when there is no saved list to show).
-		timer = window.setTimeout(() => { if (woke && document.hidden) return; log(`startup: app list at page +${Math.round(performance.now())} ms`); load(0); }, hadCache.current || woke ? (woke ? TIMING.backgroundWorkMs : startDelay(TIER2_MS, TIMING.backgroundWorkMs)) : 0);
+		timer = window.setTimeout(() => { if (woke && document.hidden) return; log(`startup: app list at page +${Math.round(performance.now())} ms`); load(0); }, hadCache.current || woke ? startDelay(TIER2_MS, TIMING.backgroundWorkMs) : 0);
 		hadCache.current = false;
 		return () => { cancelled = true; window.clearTimeout(timer); };
 	}, [wakes, reloads, showToast]);
@@ -564,6 +577,11 @@ export function App () {
 	const keepKeyMapper = (s: Screen): Screen => (s === 'homekey' && listening(resumeListening()) ? s : 'home');
 	useEffect(() => {
 		let hiddenTimer = 0;
+		let wakeFrame1 = 0;
+		let wakeFrame2 = 0;
+		let poll = 0;
+		const stopPoll = () => { if (poll) { window.clearInterval(poll); poll = 0; } };
+		const startPoll = () => { if (!poll && !document.hidden) poll = window.setInterval(() => sync('check'), 1000); };
 		const leaveScreens = (why: string) => {
 			if (screenRef.current !== 'home') log(`screen: ${screenRef.current} closed, ${why}`);
 			setScreen(keepKeyMapper); setMenu(null); setRecents(false);
@@ -577,12 +595,24 @@ export function App () {
 			const away = hiddenAt.current ? Date.now() - hiddenAt.current : 0;
 			if (!hidden) { hiddenAt.current = 0; window.clearTimeout(hiddenTimer); }
 			if (wasHidden.current && !hidden) {
-				setWakes((n) => n + 1);
-				setHomeResets((n) => n + 1);          // p22b: back from another app: the highlight starts again as *When Home is pressed* says
-				log('home: highlight reset (back from another app)');
-				// W1 probe: how long the first frames after a return take (the Debug report shows it)
-				const t0 = performance.now();
-				window.requestAnimationFrame(() => window.requestAnimationFrame(() => log(`wallpaper: return, second frame after ${Math.round(performance.now() - t0)} ms`)));
+				if (!everVisible.current) {
+					everVisible.current = true;
+					log(`home: first display (${why}), not counted as a return wake`);
+				} else {
+					markKeepAliveSurvived();
+					setWakes((n) => n + 1);
+					setHomeResets((n) => n + 1);          // p22b: back from another app: the highlight starts again as *When Home is pressed* says
+					log('home: highlight reset (back from another app)');
+					// W1 probe: how long the first frames after a return take (the Debug report shows it)
+					const t0 = performance.now();
+					window.cancelAnimationFrame(wakeFrame1);
+					window.cancelAnimationFrame(wakeFrame2);
+					wakeFrame1 = window.requestAnimationFrame(() => {
+						wakeFrame2 = window.requestAnimationFrame(() => log(`wallpaper: return, second frame after ${Math.round(performance.now() - t0)} ms`));
+					});
+				}
+			} else if (!hidden && !everVisible.current) {
+				everVisible.current = true;
 			}
 			if (wasHidden.current !== hidden) { noteLife(hidden); try { document.dispatchEvent(new Event('hearth-visibility')); } catch (e) { /* old web view: the real event still reaches the wallpaper */ } }
 			wasHidden.current = hidden;
@@ -598,10 +628,12 @@ export function App () {
 			// flicker of the TV (an overlay, an input change, a helper relaunch): such a flicker used to throw the person out of Settings
 			if (hidden ? Date.now() - hiddenAt.current >= HIDDEN_GRACE_MS : before && away >= HIDDEN_GRACE_MS) leaveScreens(`hidden ${hidden ? 'for good' : away + ' ms, back'} (${why})`);
 			else if (before && !hidden && screenRef.current !== 'home') log(`screen: hidden for only ${away} ms (${why}), ${screenRef.current} kept`);
+			if (hidden) stopPoll();
+			else startPoll();
 		};
 		const onVisibility = () => sync('event');
 		document.addEventListener('visibilitychange', onVisibility);
-		const poll = window.setInterval(() => sync('check'), 1000);
+		startPoll();
 		// Home pressed while the launcher is already in front: the TV relaunches it without hiding it first.
 		let lastRelaunchNote = 0;
 		const onHomeKey = (e: KeyboardEvent) => { if (e.keyCode === 773 || e.keyCode === 774 || e.keyCode === 125) homeKeyAt.current = Date.now(); };
@@ -636,7 +668,7 @@ export function App () {
 			if (replaceRef.current) markAliveSoon('launcher: relaunched while in front');
 		};
 		document.addEventListener('webOSRelaunch', onRelaunch);
-		return () => { document.removeEventListener('visibilitychange', onVisibility); document.removeEventListener('webOSRelaunch', onRelaunch); window.removeEventListener('keydown', onHomeKey, true); window.clearInterval(poll); };
+		return () => { document.removeEventListener('visibilitychange', onVisibility); document.removeEventListener('webOSRelaunch', onRelaunch); window.removeEventListener('keydown', onHomeKey, true); window.clearTimeout(hiddenTimer); window.cancelAnimationFrame(wakeFrame1); window.cancelAnimationFrame(wakeFrame2); stopPoll(); };
 	}, []);
 
 	const recentIcons = useMemo(() => { const m: Record<string, string | undefined> = {}; apps.forEach((a) => { m[a.id] = a.iconUrl; }); return m; }, [apps]);
@@ -659,6 +691,7 @@ export function App () {
 		if (!needInputs) return undefined;
 		let stopped = false;
 		let retry = 0;
+		let retryTimer = 0;
 		let cecTimer = 0;
 		let cecSeen: CecDevice[] = [];   // device names read earlier, so a refresh does not blink them away
 		const DELAYS = [2500, 6000, 15000, 30000];   // the TV's input service can answer late right after a boot: ask again quietly
@@ -668,7 +701,8 @@ export function App () {
 				log(`inputs: ${why} (try ${retry + 1})`);
 				if (stopped || retry >= DELAYS.length) return;
 				retry++;
-				window.setTimeout(() => { if (!stopped) refresh(); }, DELAYS[retry - 1]);
+				window.clearTimeout(retryTimer);
+				retryTimer = window.setTimeout(() => { if (!stopped) refresh(); }, DELAYS[retry - 1]);
 			};
 			listInputs().then((list) => {
 				if (stopped) return;
@@ -682,9 +716,9 @@ export function App () {
 			}, (e) => { again(`read failed: ${e && e.message ? e.message : e}`); });
 		};
 		refresh();
-		const onVisibility = () => { if (!document.hidden) { retry = 0; refresh(); } };
+		const onVisibility = () => { if (!document.hidden) { retry = 0; window.clearTimeout(retryTimer); refresh(); } };
 		document.addEventListener('visibilitychange', onVisibility);
-		return () => { stopped = true; window.clearTimeout(cecTimer); document.removeEventListener('visibilitychange', onVisibility); };
+		return () => { stopped = true; window.clearTimeout(retryTimer); window.clearTimeout(cecTimer); document.removeEventListener('visibilitychange', onVisibility); };
 	}, [needInputs, cecNames, showToast]);
 
 	// Status reads for the Settings rows. L1b: they start after the first paint (not while Settings opens, when several root shell
@@ -696,37 +730,41 @@ export function App () {
 		log('settings: opened');
 		let live = true;
 		let timer = 0;
-		const frame = window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-			if (!live) return;
-			log(`settings: first paint +${since()} ms`);
-			timer = window.setTimeout(() => {
+		let frame1 = 0;
+		let frame2 = 0;
+		frame1 = window.requestAnimationFrame(() => {
+			frame2 = window.requestAnimationFrame(() => {
 				if (!live) return;
-				if (isWebOS()) {
-					// note the real size of the screen in the helper's log: this is what to look at if a list ever looks wrong on some TV
-					const chrome = /Chrome\/([0-9.]+)/.exec(navigator.userAgent);
-					logLine(`launcher: settings opened, window ${window.innerWidth}x${window.innerHeight}, pixel ratio ${window.devicePixelRatio}, screen ${window.screen.width}x${window.screen.height}, web view ${chrome ? chrome[1] : 'unknown'}`);
-				}
-				// One tiny command first: can this TV run commands at all? If not, the rows that need that are greyed out
-				// with the reason, and the other status reads (which would only fail) are skipped.
-				const plain = Promise.all([readVersions(), readIp()]).then(([v, ip]) => { if (live) setVersions((p) => ({...p, ...v, ...(ip ? {ip} : {})})); });
-				const rooted = probeRoot().then((root) => {
-					const rootDetail = lastFailureDetail();
-					log(root === 'yes' ? 'Root check: the Homebrew Channel answered' : `Root check: not available (${rootDetail || 'no answer'})`);
-					log(`settings: root check answered +${since()} ms`);
-					if (!live) return undefined;
-					if (root === 'no') { setSystemInfo({homeApp: null, homeHook: null, logo: null, powerOn: null, root, rootDetail}); return undefined; }
-					return Promise.all([getHookStatus(), getLogo(), readPowerOn(), readHomeApp(), root === 'yes' ? readHomebrewVersion() : Promise.resolve(undefined), getSamStatus()]).then(([homeHook, logo, powerOn, homeApp, homebrew, samHome]) => {
-						if (!live) return;
-						setSystemInfo((previous) => ({homeApp, homeHook, samHome, logo, powerOn, root, rootDetail, keepList: previous.keepList, samBusy: previous.samBusy}));
-						readKeepList().then((keepList) => { if (live && keepList !== null) setSystemInfo((previous) => ({...previous, keepList})); });     // K2: apart, so the other rows never wait for it
-						if (homebrew) setVersions((p) => ({...p, homebrew}));
-						log(`settings: status reads done +${since()} ms`);
+				log(`settings: first paint +${since()} ms`);
+				timer = window.setTimeout(() => {
+					if (!live) return;
+					if (isWebOS()) {
+						// note the real size of the screen in the helper's log: this is what to look at if a list ever looks wrong on some TV
+						const chrome = /Chrome\/([0-9.]+)/.exec(navigator.userAgent);
+						logLine(`launcher: settings opened, window ${window.innerWidth}x${window.innerHeight}, pixel ratio ${window.devicePixelRatio}, screen ${window.screen.width}x${window.screen.height}, web view ${chrome ? chrome[1] : 'unknown'}`);
+					}
+					// One tiny command first: can this TV run commands at all? If not, the rows that need that are greyed out
+					// with the reason, and the other status reads (which would only fail) are skipped.
+					const plain = Promise.all([readVersions(), readIp()]).then(([v, ip]) => { if (live) setVersions((p) => ({...p, ...v, ...(ip ? {ip} : {})})); });
+					const rooted = probeRoot().then((root) => {
+						const rootDetail = lastFailureDetail();
+						log(root === 'yes' ? 'Root check: the Homebrew Channel answered' : `Root check: not available (${rootDetail || 'no answer'})`);
+						log(`settings: root check answered +${since()} ms`);
+						if (!live) return undefined;
+						if (root === 'no') { setSystemInfo({homeApp: null, homeHook: null, logo: null, powerOn: null, root, rootDetail}); return undefined; }
+						return Promise.all([getHookStatus(), getLogo(), readPowerOn(), readHomeApp(), root === 'yes' ? readHomebrewVersion() : Promise.resolve(undefined), getSamStatus()]).then(([homeHook, logo, powerOn, homeApp, homebrew, samHome]) => {
+							if (!live) return;
+							setSystemInfo((previous) => ({homeApp, homeHook, samHome, logo, powerOn, root, rootDetail, keepList: previous.keepList, samBusy: previous.samBusy}));
+							readKeepList().then((keepList) => { if (live && keepList !== null) setSystemInfo((previous) => ({...previous, keepList})); });     // K2: apart, so the other rows never wait for it
+							if (homebrew) setVersions((p) => ({...p, homebrew}));
+							log(`settings: status reads done +${since()} ms`);
+						});
 					});
-				});
-				Promise.all([plain, rooted]).then(() => { if (live) log(`settings: all reads answered +${since()} ms`); });
-			}, 250);
-		}));
-		return () => { live = false; window.cancelAnimationFrame(frame); window.clearTimeout(timer); };
+					Promise.all([plain, rooted]).then(() => { if (live) log(`settings: all reads answered +${since()} ms`); });
+				}, 250);
+			});
+		});
+		return () => { live = false; window.cancelAnimationFrame(frame1); window.cancelAnimationFrame(frame2); window.clearTimeout(timer); };
 	}, [settingsOpen]);
 
 	// One-time clean-up of the removed SAM method ("Replace LG Home with a script and SAM", gone since P28r): a TV whose saved
@@ -771,10 +809,12 @@ export function App () {
 	useEffect(() => {
 		if (!isWebOS()) return undefined;
 		let timer = 0;
-		let retryTimer = 0;
+		let hookRetryTimer = 0;
+		let samRetryTimer = 0;
 		const arm = () => {
 			window.clearTimeout(timer);
-			window.clearTimeout(retryTimer);
+			window.clearTimeout(hookRetryTimer);
+			window.clearTimeout(samRetryTimer);
 			if (document.hidden) return;
 			timer = window.setTimeout(() => {
 				if (config.closeHome) closedAt.current = Date.now();
@@ -783,7 +823,7 @@ export function App () {
 					// (the setting stays on) and it is tried again a little later.
 					const tryHelper = (attempt: number) => reapplyHomeHook().then(({result, detail, fatal, unreachable}) => {
 						if (unreachable) {
-							if (attempt < 4) retryTimer = window.setTimeout(() => { if (!document.hidden) tryHelper(attempt + 1); }, [10000, 30000, 90000, 240000][attempt]);
+							if (attempt < 4) hookRetryTimer = window.setTimeout(() => { if (!document.hidden) tryHelper(attempt + 1); }, [10000, 30000, 90000, 240000][attempt]);
 							return;
 						}
 						if (!fatal) return;
@@ -797,7 +837,7 @@ export function App () {
 					// 2.0.3 (R3): the SAM stand-in is kept in place the same way (files from an older Hearth are rewritten, nothing is switched)
 					const trySam = (attempt: number) => reapplySamHome().then(({result, detail, fatal, unreachable}) => {
 						if (unreachable) {
-							if (attempt < 4) retryTimer = window.setTimeout(() => { if (!document.hidden) trySam(attempt + 1); }, [10000, 30000, 90000, 240000][attempt]);
+							if (attempt < 4) samRetryTimer = window.setTimeout(() => { if (!document.hidden) trySam(attempt + 1); }, [10000, 30000, 90000, 240000][attempt]);
 							return;
 						}
 						if (!fatal) return;
@@ -807,11 +847,11 @@ export function App () {
 					});
 					trySam(0);
 				}
-				if (config.closeHome || config.replaceHome) closeLgHome().catch(() => undefined);      // the Homebrew service may not be up yet: nothing to do then
+				if ((config.closeHome || config.replaceHome) && !config.samHome) closeLgHome().catch(() => undefined);      // the Homebrew service may not be up yet: nothing to do then
 			}, TIMING.backgroundWorkMs);
 		};
 		const onVisibility = () => {
-			if (config.closeHome && !config.replaceHome && document.hidden && Date.now() - closedAt.current < 2500) {
+			if (config.closeHome && !config.replaceHome && !config.samHome && document.hidden && Date.now() - closedAt.current < 2500) {
 				setConfig((c) => { const next = {...c, closeHome: false}; saveConfig(next); return next; });
 				try { localStorage.setItem('customlauncher-homekill-off', '1'); } catch { /* ignore */ }
 			}
@@ -819,7 +859,7 @@ export function App () {
 		};
 		arm();
 		document.addEventListener('visibilitychange', onVisibility);
-		return () => { window.clearTimeout(timer); window.clearTimeout(retryTimer); document.removeEventListener('visibilitychange', onVisibility); };
+		return () => { window.clearTimeout(timer); window.clearTimeout(hookRetryTimer); window.clearTimeout(samRetryTimer); document.removeEventListener('visibilitychange', onVisibility); };
 	}, [config.closeHome, config.replaceHome, config.samHome, showToast]);
 
 	// 2.0.3 (S3c, webOS 3 only): Hearth reached its screen, so the boot guard (on while the TV input or the power-on app
@@ -1046,7 +1086,7 @@ export function App () {
 			userAgent: navigator.userAgent
 		});
 	};
-	const debugPagesNow = useMemo(buildDebug, [debugTick, versions]);       // eslint-disable-line react-hooks/exhaustive-deps
+	const debugPagesNow = useMemo(() => (settingsOpen && config.showDebug ? buildDebug() : []), [settingsOpen, config.showDebug, debugTick, versions]);       // eslint-disable-line react-hooks/exhaustive-deps
 	const onCollapse = useCallback((id?: string) => setOpenGroups((g) => {
 		if (id) return g[id] ? {...g, [id]: ''} : g;
 		return Object.keys(g).some((k) => !!g[k]) ? {} : g;
@@ -1067,6 +1107,7 @@ export function App () {
 	// ----- When the TV turns on, open... (P55b; from PR #25 by Obednal97, adapted) -----
 	// The choices: the TV's own default, Hearth, then every app by name.
 	const powerOnChoices: PowerOnChoice[] = useMemo(() => {
+		if (!settingsOpen) return [];
 		const list: PowerOnChoice[] = [
 			{id: '', label: tt('app.liveTvOrThe'), detail: tt('app.whatTheTvDoes')},
 			{id: APP_ID, label: tt('app.hearth'), detail: tt('app.thisHomeScreen')}
@@ -1074,7 +1115,7 @@ export function App () {
 		apps.filter((a) => a.id !== APP_ID).slice().sort((a, b) => a.title.localeCompare(b.title))
 			.forEach((a) => list.push({id: a.id, label: a.title, detail: tt('app.app')}));
 		return list;
-	}, [apps, config.language, langTick]);
+	}, [settingsOpen, apps, config.language, langTick]);
 	const powerOnTitle = useCallback((id: string): string => {
 		if (!id) return '';
 		const choice = powerOnChoices.filter((c) => c.id === id)[0];
@@ -1082,15 +1123,17 @@ export function App () {
 	}, [powerOnChoices]);
 	// the chosen app is not installed any more (removed while chosen): listed with that, so the list shows what is chosen
 	const powerOnPickerChoices: PowerOnChoice[] = useMemo(() => {
+		if (!settingsOpen) return [];
 		const status = systemInfo.powerOn;
 		const chosen = status ? status.chosen : '';
 		if (!chosen || !notInstalled(status, chosen) || powerOnChoices.some((c) => c.id === chosen)) return powerOnChoices;
 		return powerOnChoices.slice(0, 2).concat([{id: chosen, label: chosen, detail: tt('app.powerOnNotInstalled')}], powerOnChoices.slice(2));
-	}, [powerOnChoices, systemInfo.powerOn]);
+	}, [settingsOpen, powerOnChoices, systemInfo.powerOn]);
 	const powerOnNames = useMemo(() => {
+		if (!settingsOpen) return {chosen: '', loaded: ''};
 		const status = systemInfo.powerOn;
 		return {chosen: powerOnTitle(status ? status.chosen : config.powerOnApp), loaded: powerOnTitle(status ? status.loaded : '')};
-	}, [systemInfo.powerOn, config.powerOnApp, powerOnTitle]);
+	}, [settingsOpen, systemInfo.powerOn, config.powerOnApp, powerOnTitle]);
 
 	/** Puts a choice on the TV: `id` ('' = the TV's default), with or without network wake-ups. */
 	const applyPowerOn = useCallback((id: string, network: boolean, done: string) => {
@@ -1126,26 +1169,29 @@ export function App () {
 		restartTv().then((started) => { if (!started) showToast(tt('app.theTvDidNot', {why: whySuffix()}), 'error'); });
 	}, [showToast]);
 
-	const tabs: SettingsTab[] = useMemo(() => [
-		{id: TAB.appsSources, label: tt('app.appsSources'), items: [], shown: [], subs: [
-			lazyTab({id: TAB.apps, label: tt('app.apps'), refresh: true, fav: true, remove: rootState() !== 'no', recent: {on: config.orderByRecent}, items: [], shown: [], edit: true}, {
-				items: () => orderTiles(apps.map((a) => appTile(a, appEditsShown)), (t) => t.key, config.appIds),
-				shown: () => shownApps.map((a) => appTile(a, appEditsShown))
-			}),
-			lazyTab({id: TAB.sources, label: tt('app.sources'), fav: true, recent: {on: config.orderByRecent}, items: [], shown: [], edit: true}, {
-				items: () => inputs.map((i) => inputTile(i, config.sourceEdits, config.inputStatus)),
-				shown: () => shownInputs.map((i) => inputTile(i, config.sourceEdits, config.inputStatus))
-			})
-		]},
-		lazyTab({id: TAB.essentials, label: tt('app.essentials'), items: [], shown: []}, {options: () => groupsOf('essentials', {...systemInfo, tvInput, powerOnNames})}),
-		lazyTab({id: TAB.look, label: tt('app.look'), items: [], shown: []}, {options: () => groupsOf('look', systemInfo)}),
-		lazyTab({id: TAB.clock, label: tt('app.widget'), items: [], shown: []}, {options: () => groupsOf('clock')}),
-		lazyTab({id: TAB.wallpaper, label: tt('app.wallpaper'), items: [], shown: []}, {options: () => groupsOf('wallpaper')}),
-		...(noRoot ? [] : [lazyTab({id: TAB.saver, label: tt('app.screenSaver'), items: [], shown: []}, {options: () => groupsOf('saver', systemInfo)})]),
-		lazyTab({id: TAB.system, label: tt('app.system'), items: [], shown: []}, {options: () => groupsOf('system', {...systemInfo, tvInput, powerOnNames})}),
-		...(config.showDebug ? [{id: TAB.debug, label: tt('app.debug'), items: [], shown: [], pages: debugPagesNow}] : []),
-		...(PROBE_ENABLED && config.showDebug ? [{id: TAB.tests, label: tt('app.tests'), items: [], shown: [], options: probeOptions(probe)}] : [])
-	], [apps, inputs, shownApps, shownInputs, config, systemInfo, tvInput, probe, debugPagesNow, openGroups, noRoot, powerOnNames, themeRev, langTick]);    // eslint-disable-line react-hooks/exhaustive-deps
+	const tabs: SettingsTab[] = useMemo(() => {
+		if (!settingsOpen) return [];
+		return [
+			{id: TAB.appsSources, label: tt('app.appsSources'), items: [], shown: [], subs: [
+				lazyTab({id: TAB.apps, label: tt('app.apps'), refresh: true, fav: true, remove: rootState() !== 'no', recent: {on: config.orderByRecent}, items: [], shown: [], edit: true}, {
+					items: () => orderTiles(apps.map((a) => appTile(a, appEditsShown)), (t) => t.key, config.appIds),
+					shown: () => shownApps.map((a) => appTile(a, appEditsShown))
+				}),
+				lazyTab({id: TAB.sources, label: tt('app.sources'), fav: true, recent: {on: config.orderByRecent}, items: [], shown: [], edit: true}, {
+					items: () => inputs.map((i) => inputTile(i, config.sourceEdits, config.inputStatus)),
+					shown: () => shownInputs.map((i) => inputTile(i, config.sourceEdits, config.inputStatus))
+				})
+			]},
+			lazyTab({id: TAB.essentials, label: tt('app.essentials'), items: [], shown: []}, {options: () => groupsOf('essentials', {...systemInfo, tvInput, powerOnNames})}),
+			lazyTab({id: TAB.look, label: tt('app.look'), items: [], shown: []}, {options: () => groupsOf('look', systemInfo)}),
+			lazyTab({id: TAB.clock, label: tt('app.widget'), items: [], shown: []}, {options: () => groupsOf('clock')}),
+			lazyTab({id: TAB.wallpaper, label: tt('app.wallpaper'), items: [], shown: []}, {options: () => groupsOf('wallpaper')}),
+			...(noRoot ? [] : [lazyTab({id: TAB.saver, label: tt('app.screenSaver'), items: [], shown: []}, {options: () => groupsOf('saver', systemInfo)})]),
+			lazyTab({id: TAB.system, label: tt('app.system'), items: [], shown: []}, {options: () => groupsOf('system', {...systemInfo, tvInput, powerOnNames})}),
+			...(config.showDebug ? [{id: TAB.debug, label: tt('app.debug'), items: [], shown: [], pages: debugPagesNow}] : []),
+			...(PROBE_ENABLED && config.showDebug ? [{id: TAB.tests, label: tt('app.tests'), items: [], shown: [], options: probeOptions(probe)}] : [])
+		];
+	}, [settingsOpen, apps, inputs, shownApps, shownInputs, config, systemInfo, tvInput, probe, debugPagesNow, openGroups, noRoot, powerOnNames, themeRev, langTick]);    // eslint-disable-line react-hooks/exhaustive-deps
 
 	const editedSource = editKey ? inputs.filter((i) => i.appId === editKey)[0] : undefined;
 	const editedApp = editKey && !editedSource ? apps.filter((a) => a.id === editKey)[0] : undefined;
@@ -1634,13 +1680,21 @@ export function App () {
 		).then(() => {
 			setMenu(null);
 			if (result === 'removed') {
-				updateConfig({...config, appIds: config.appIds ? config.appIds.filter((id) => id !== app.id) : null, hiddenIds: config.hiddenIds ? config.hiddenIds.filter((id) => id !== app.id) : config.hiddenIds});
+				setConfig((c) => {
+					const next = {
+						...c,
+						appIds: c.appIds ? c.appIds.filter((id) => id !== app.id) : null,
+						hiddenIds: c.hiddenIds ? c.hiddenIds.filter((id) => id !== app.id) : c.hiddenIds
+					};
+					saveConfig(next);
+					return next;
+				});
 				showToast(tt('app.uninstalled', {title: app.title}));
 			} else {
 				showToast(result === 'still-installed' ? tt('app.theTvDidNot2', {title: app.title, UNINSTALL_LOG}) : tt('app.couldnTUninstall', {why: whySuffix() || tt('app.tvNotAccept')}), 'error');
 			}
 		}));
-	}, [config, showToast]);
+	}, [showToast]);
 
 	// Settings -> Apps -> Uninstall apps: OK on a tile goes straight to the confirmation (or says why the app cannot be removed).
 	const onUninstallPick = useCallback((key: string) => {
@@ -1761,7 +1815,7 @@ export function App () {
 			{recents && screen === 'home' && <Recents icons={recentIcons} edits={config.appEdits} inputs={allInputs} sourceEdits={config.sourceEdits} width={config.recentsW} height={config.recentsH} onClose={closeRecents} onOpen={noteOpened} onToast={showToast} />}
 			{/* Settings stays mounted under the picker so it keeps its tab. */}
 			{screen === 'settings' && settingsTab === TAB.clock && appearance.clock.show && !config.showDebug && <WidgetPreview now={previewNow} format={timeFormat} config={appearance.clock} weather={weatherLine} />}
-			{(screen !== 'home') && <Settings tabs={tabs} active={screen === 'settings' && !notice && !menu} onToggle={onToggle} onRecent={onRecent} onOption={onOption} onRefresh={onRefresh} favourites={config.favourites} onFavourite={onFavourite} onUninstallPick={onUninstallPick} onEdit={(key) => { setEditKey(key); setScreen('source'); }} onAdjust={onAdjust} onTab={onTab} onCollapse={onCollapse} onClose={() => { onCollapse(); setScreen('home'); }} about={aboutText(versions, rootState(), lastFailure())} homePreview={() => <HomePreview items={homeItems} favourites={config.favourites} appearance={appearance} timeFormat={timeFormat} weather={weatherLine} wallpaperRev={`${JSON.stringify(config.wallpaper)}|${config.background}|${config.wallpaperOpacity}|${config.fadeStrength}|${config.fadeHeight}`} />} />}
+			{(screen !== 'home') && <Settings tabs={tabs} active={screen === 'settings' && !notice && !menu} onToggle={onToggle} onRecent={onRecent} onOption={onOption} onRefresh={onRefresh} favourites={config.favourites} onFavourite={onFavourite} onUninstallPick={onUninstallPick} onEdit={(key) => { setEditKey(key); setScreen('source'); }} onAdjust={onAdjust} onTab={onTab} onCollapse={onCollapse} onClose={() => { onCollapse(); setScreen('home'); }} about={aboutText(versions, rootState(), lastFailure())} homePreview={() => <HomePreview items={homeItems} favourites={config.favourites} appearance={appearance} timeFormat={timeFormat} weather={weatherLine} wallpaperRev={`${JSON.stringify(config.wallpaper)}|${config.background}|${config.wallpaperOpacity}|${config.fadeStrength}|${config.fadeHeight}|${config.theme}`} />} />}
 			{menu && <AppMenu title={menu.title} hideDetail={menu.app ? tt('app.youCanAddItBack') : tt('app.youCanAddItBack2')} showUninstall={!!menu.app} blockedReason={menuBlocked} isFavourite={config.favourites.indexOf(menu.key) !== -1} onFavourite={() => { onFavourite('', menu.key); setMenu(null); }} onHide={() => hideTile(menu)} onUninstall={() => { if (menu.app) removeApp(menu.app); }} startAtConfirm={!!menu.direct} onClose={() => setMenu(null)} />}
 			{screen === 'source' && (editedSource || editedApp) && (
 				<SourceEditor

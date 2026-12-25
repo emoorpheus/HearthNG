@@ -5,6 +5,7 @@ import {Tile, type TileModel} from './Tile';
 import type {TileEditView} from './TileEdit';
 import {hoverGate, hoverLater, hoverSelected, hoverShortPause, pointerClientX, edgeDirection, edgeDepth, keyPressedSince, pointerReallyMoved, pointerKeyQuiet, EDGE_SCROLL_FRAC, EDGE_SPEED_MIN, EDGE_SPEED_MAX, SETTLE_MS} from '../lib/pointer';
 import {t as tt} from '../i18n';
+import {memo} from '../lib/memo';
 
 interface Props {
 	label?: string;
@@ -42,11 +43,11 @@ function shiftNow (el: HTMLElement): number {
 
 /** Horizontal strip of tiles. Centred when it fits; otherwise a carousel that keeps
  *  the selected tile in the middle (clamped at the ends). */
-export function Row ({label, items, focused, selected, emptyText, onSelect, onActivate, tileSize = LAYOUT.tileSize, tileGap = LAYOUT.tileGap, viewportWidth = LAYOUT.screenWidth - 2 * LAYOUT.edgePadding, sideMargin, liftedKey, arrows, edgeSpeed = 1, edit}: Props) {
+export const Row = memo(function Row ({label, items, focused, selected, emptyText, onSelect, onActivate, tileSize = LAYOUT.tileSize, tileGap = LAYOUT.tileGap, viewportWidth = LAYOUT.screenWidth - 2 * LAYOUT.edgePadding, sideMargin, liftedKey, arrows, edgeSpeed = 1, edit}: Props) {
 	const step = tileSize + tileGap;
 	const total = items.length * step - tileGap;
 	// p22: the width the row really has (layout px, measured; CSS gives it as a percent of the screen); the prop is the first guess and the fallback
-	const [measured, setMeasured] = useState(0);
+	const [measured, setMeasured] = useState(viewportWidth);
 	const vw = measured || viewportWidth;
 	const fits = total <= vw;
 	// 2.1.6 p16: a pointer select in the middle of the row only moves the highlight; the row scrolls by pointer only when the pointer
@@ -167,7 +168,7 @@ export function Row ({label, items, focused, selected, emptyText, onSelect, onAc
 			if (!vp) return;
 			const cs = window.getComputedStyle(vp);
 			const w = vp.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
-			if (w > 0) setMeasured(Math.round(w));
+			if (w > 0) setMeasured((was) => (was === Math.round(w) ? was : Math.round(w)));
 		};
 		measure();
 		window.addEventListener('resize', measure);
@@ -187,6 +188,7 @@ export function Row ({label, items, focused, selected, emptyText, onSelect, onAc
 	// Move mode (U2): the tile order changes at once, so the two tiles that swapped places start from their old place and glide
 	// to the new one together with the track (the picked-up tile therefore stays where it is on the screen). Only these two
 	// tiles get a style, and it is removed again afterwards.
+	const orderKey = items.map((item) => item.key).join('\0');
 	useLayoutEffect(() => {
 		const before = slots.current;
 		const now: Record<string, number> = {};
@@ -206,7 +208,7 @@ export function Row ({label, items, focused, selected, emptyText, onSelect, onAc
 		const stamp = Date.now() + Math.random();
 		moved.forEach(([el]) => { (el as any).__mv = stamp; el.style.transition = `transform ${MOVE_MS}ms linear`; el.style.transform = 'translate3d(0, 0, 0)'; });
 		window.setTimeout(() => moved.forEach(([el]) => { if ((el as any).__mv === stamp) { el.style.transition = ''; el.style.transform = ''; } }), MOVE_MS + 60);
-	});
+	}, [orderKey, liftedKey, step]);
 
 	return (
 		<section class={`row${focused ? ' row--focused' : ''}`} style={sideMargin === undefined ? undefined : {marginLeft: `${sideMargin}px`, marginRight: `${sideMargin}px`}}>
@@ -231,4 +233,4 @@ export function Row ({label, items, focused, selected, emptyText, onSelect, onAc
 			</div>
 		</section>
 	);
-}
+});

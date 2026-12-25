@@ -26,4 +26,15 @@ export function previousLife (now: number = Date.now()): string {
 	return `previous page: last ${before.h ? 'hidden' : 'visible'} ${s}s ago`;
 }
 
-try { noteLife(document.hidden); } catch { /* ignore */ }
+const deferInitialNote = (): void => {
+	if (typeof document === 'undefined') return;
+	const write = () => { try { noteLife(document.hidden); } catch { /* ignore */ } };
+	try {
+		if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+			window.requestAnimationFrame(() => window.requestAnimationFrame(() => { window.setTimeout(write, 0); }));
+		} else if (typeof setTimeout === 'function') {
+			setTimeout(write, 0);
+		}
+	} catch { /* ignore */ }
+};
+deferInitialNote();

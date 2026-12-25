@@ -8,7 +8,6 @@ import type {TileEditView} from '../components/TileEdit';
 import type {TileModel} from '../components/Tile';
 import {useKeys, type NavKey} from '../hooks/useKeys';
 import {useOkPress} from '../hooks/useOkPress';
-import {useClock} from '../hooks/useClock';
 import type {TimeFormat} from '../lib/clock';
 import {clampPosition, favouriteSizes, favouriteSplit, initialPosition, movePosition, positionOf, rowOffsets, splitRows, type RowsPosition} from '../lib/rows';
 import {labelColorValue} from '../lib/clockcolor';
@@ -17,8 +16,9 @@ import {initialStepState, stepDecision, type ScrollSpeed} from '../lib/scrollspe
 import type {ClockConfig} from '../lib/storage';
 import type {WeatherView} from '../lib/weather';
 import {FONT, LAYOUT} from '../theme/tokens';
-import {varScope} from '../lib/cssvars';
+import {LEGACY, varScope} from '../lib/cssvars';
 import {createPointerGuard} from '../lib/pointerguard';
+import {memo} from '../lib/memo';
 
 export interface Appearance {
 	/** icon size, % of the standard size */
@@ -90,21 +90,12 @@ interface Props {
 /** OLED shift: the offset (px at 1080p) of the clock and the apps, changed once a minute through a small cycle. null = off. */
 const SHIFT_STEPS = [{x: 0, y: 0}, {x: 4, y: 2}, {x: 8, y: 0}, {x: 4, y: -2}, {x: 0, y: -4}, {x: -4, y: -2}, {x: -8, y: 0}, {x: -4, y: 2}];
 export const SHIFT_EVERY_MS = 60000;
-function useShift (on: boolean): {x: number; y: number} | null {
-	const [i, setI] = useState(0);
-	useEffect(() => {
-		if (!on) return undefined;
-		const timer = window.setInterval(() => setI((n) => (n + 1) % SHIFT_STEPS.length), SHIFT_EVERY_MS);
-		return () => window.clearInterval(timer);
-	}, [on]);
-	return on ? SHIFT_STEPS[i] : null;
-}
 
 /** The home screen: a clock and the tiles along the bottom, in one row or two.
  *  Left/Right move along a row, Up/Down change row (two rows), OK opens, holding OK opens the app's menu.
  *  Back opens the Recent apps panel. */
-export function Home ({items: allItems, favourites, timeFormat, appearance, active, paused, onActivate, onLongPress, onDeadDown, onBack, wake, homeKey, focus, weather, edit}: Props) {
-	const now = useClock(paused);
+export const Home = memo(function Home ({items: allItems, favourites, timeFormat, appearance, active, paused, onActivate, onLongPress, onDeadDown, onBack, wake, homeKey, focus, weather, edit}: Props) {
+	const screenRef = useRef<HTMLDivElement>(null);
 	const [position, setPosition] = useState<RowsPosition>(initialPosition);
 	const posRef = useRef(position);
 	posRef.current = position;
@@ -135,7 +126,45 @@ export function Home ({items: allItems, favourites, timeFormat, appearance, acti
 	const stepRef = useRef(initialStepState());
 	const speedRef = useRef(appearance.scrollSpeed);
 	speedRef.current = appearance.scrollSpeed;
-	const shift = useShift(appearance.oledShift && !paused);
+	const shiftOn = appearance.oledShift && !paused;
+	const [legacyShiftIdx, setLegacyShiftIdx] = useState(0);
+	const shiftIdxRef = useRef(0);
+	useEffect(() => {
+		if (!shiftOn) {
+			if (!LEGACY) {
+				const el = screenRef.current;
+				if (el) {
+					el.style.removeProperty('--shift-x');
+					el.style.removeProperty('--shift-y');
+				}
+			}
+			return undefined;
+		}
+		if (LEGACY) {
+			const timer = window.setInterval(() => setLegacyShiftIdx((n) => (n + 1) % SHIFT_STEPS.length), SHIFT_EVERY_MS);
+			return () => window.clearInterval(timer);
+		}
+		const apply = () => {
+			const el = screenRef.current;
+			if (!el) return;
+			const s = SHIFT_STEPS[shiftIdxRef.current];
+			el.style.setProperty('--shift-x', `${s.x}px`);
+			el.style.setProperty('--shift-y', `${s.y}px`);
+		};
+		apply();
+		const timer = window.setInterval(() => {
+			shiftIdxRef.current = (shiftIdxRef.current + 1) % SHIFT_STEPS.length;
+			apply();
+		}, SHIFT_EVERY_MS);
+		return () => {
+			window.clearInterval(timer);
+			const el = screenRef.current;
+			if (el) {
+				el.style.removeProperty('--shift-x');
+				el.style.removeProperty('--shift-y');
+			}
+		};
+	}, [shiftOn]);
 
 	// Quiet mode: hide the apps after quietSec without a key; the first key (or pointer move) brings them back and is used up.
 	useEffect(() => {
@@ -304,12 +333,13 @@ export function Home ({items: allItems, favourites, timeFormat, appearance, acti
 	const bottom = favN > 0 && !open ? appearance.favBottomMargin : appearance.bottomMargin;
 	const sideOf = (r: number) => (favN > 0 && r === 0 ? appearance.favSideMargin : appearance.sideMargin);
 	const rowStyle = [`left:${favN > 0 ? 0 : appearance.sideMargin}px`, `right:${favN > 0 ? 0 : appearance.sideMargin}px`, `bottom:${bottom}px`, rowVars.css].filter(Boolean).join(';');
-	const shiftVars = varScope('shift', shift ? {'--shift-x': `${shift.x}px`, '--shift-y': `${shift.y}px`} : {});
+	const shift = LEGACY && shiftOn ? SHIFT_STEPS[legacyShiftIdx] : null;
+	const shiftVars = LEGACY ? varScope('shift', shift ? {'--shift-x': `${shift.x}px`, '--shift-y': `${shift.y}px`} : {}) : null;
 	const classes = [rowVars.cls, 'rows', !appearance.showLabels && 'rows--no-labels', sizes.length > 1 && 'rows--multi', favN > 0 && 'rows--fav', favN > 0 && open && 'rows--fav-open', favN > 0 && !open && everOpen.current && 'rows--fav-shut', appearance.iconOpacity < 100 && 'rows--dim', quiet && 'rows--quiet', labelColorValue(appearance.labelColor) && 'rows--label-color', appearance.labelFont !== 'default' && 'rows--label-font', appearance.labelWeight !== 400 && 'rows--label-weight', appearance.tileShape !== 'rounded' && `rows--shape-${appearance.tileShape}`, edit && 'rows--editing'].filter(Boolean).join(' ');
 
 	return (
-		<div class={`screen${active || edit ? '' : ' screen--away'}${shift ? ' screen--shift' : ''}${shiftVars.cls ? ' ' + shiftVars.cls : ''}`} style={shiftVars.css || undefined}>
-			{appearance.clock.show && <Clock now={now} format={timeFormat} config={appearance.clock} weather={weather} />}
+		<div ref={screenRef} class={`screen${active || edit ? '' : ' screen--away'}${shiftOn ? ' screen--shift' : ''}${shiftVars && shiftVars.cls ? ' ' + shiftVars.cls : ''}`} style={shiftVars && shiftVars.css ? shiftVars.css : undefined}>
+			{appearance.clock.show && <Clock paused={paused} format={timeFormat} config={appearance.clock} weather={weather} />}
 			<div class={classes} style={rowStyle}>
 				{sizes.map((size, r) => {
 					const start = offsets[r];
@@ -332,4 +362,4 @@ export function Home ({items: allItems, favourites, timeFormat, appearance, acti
 			</div>
 		</div>
 	);
-}
+});
