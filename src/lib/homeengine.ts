@@ -2,9 +2,10 @@
 // injector and library (public/homehook, from the Input Hook project) start the hook that remaps remote buttons, so no
 // other app is needed. This file writes the script to the TV and runs it. See the script's header for what it does.
 
-import engineSh from '../homehook/homehook.sh?raw';
+import {ENGINE_SCRIPT_STAMP} from '../config/helperstamps';
 import {exec, shellQuote} from './apps';
 import {failureText} from './failure';
+import {loadHelper} from './helpertext';
 import {writeFileCommands} from './homehookcmd';
 import {isWebOS} from './luna';
 import {log} from './log';
@@ -20,8 +21,6 @@ export interface EngineOutcome {
 	result: EngineResult | 'unreachable';
 	text: string;
 }
-
-const lf = (text: string): string => text.replace(/\r\n?/g, '\n');
 
 export function parseEngineResult (output: string): EngineResult {
 	const m = /result=(already|started|nofiles|notarget|failed)/.exec(output);
@@ -50,15 +49,16 @@ export function scriptStamp (text: string): string {
 
 /** Writes the script to the TV (replacing an older copy) and notes its fingerprint. */
 function installScript (): Promise<void> {
-	const text = lf(engineSh);
-	const pieces = writeFileCommands(ENGINE, text).concat([`printf '%s' '${scriptStamp(text)}' > ${shellQuote(STAMP)}`]);
-	const run = (i: number): Promise<void> => (i >= pieces.length ? Promise.resolve() : exec(`${i === 0 ? `mkdir -p ${shellQuote(ENGINE_DIR)} && ` : ''}${pieces[i]}`, 8000).then(() => run(i + 1)));
-	return run(0);
+	return loadHelper('homehook/homehook.sh').then((text) => {
+		const pieces = writeFileCommands(ENGINE, text).concat([`printf '%s' '${scriptStamp(text)}' > ${shellQuote(STAMP)}`]);
+		const run = (i: number): Promise<void> => (i >= pieces.length ? Promise.resolve() : exec(`${i === 0 ? `mkdir -p ${shellQuote(ENGINE_DIR)} && ` : ''}${pieces[i]}`, 8000).then(() => run(i + 1)));
+		return run(0);
+	});
 }
 
 /** One short command: is the script on the TV current and the start-up link in place? Then nothing needs writing at start. */
 function engineCurrent (): Promise<boolean> {
-	const want = scriptStamp(lf(engineSh));
+	const want = ENGINE_SCRIPT_STAMP;
 	return exec(`[ -f ${shellQuote(ENGINE)} ] && [ -e ${shellQuote(LINK)} ] && [ "$(cat ${shellQuote(STAMP)} 2>/dev/null)" = '${want}' ] && echo current; true`, 5000)
 		.then((out) => out.indexOf('current') !== -1, () => false);
 }

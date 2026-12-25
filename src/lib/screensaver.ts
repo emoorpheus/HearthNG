@@ -1,10 +1,9 @@
 // "Custom Screen Saver" (experimental): the script and the QML are written to the TV by the launcher itself.
 // See screensavercmd.ts for the commands and src/screensaver for the files.
 
-import screensaverSh from '../screensaver/screensaver.sh?raw';
-import qml from '../screensaver/main.qml?raw';
 import {exec} from './apps';
 import {classifyFailure, failureReason} from './failure';
+import {loadHelpers} from './helpertext';
 import {isWebOS} from './luna';
 import {careNumber, fillNumber, saverRecursive, saverSource} from './saverconfig';
 import type {UserConfig} from './storage';
@@ -16,9 +15,6 @@ import {t as tt} from '../i18n';
 
 export {saverMessage} from './screensavercmd';
 export type {SaverResult};
-
-const lf = (text: string): string => text.replace(/\r\n?/g, '\n');
-const FILES = {screensaverSh: lf(screensaverSh), qml: lf(qml)};
 
 /** What the screen saver is told: the folder or picture (see saverconfig.ts), and its own speed, shuffle and dim settings. */
 export function saverSettings (c: UserConfig): SaverSettings {
@@ -32,20 +28,22 @@ export interface SaverOutcome {
 
 export function installSaver (c: UserConfig): Promise<SaverOutcome> {
 	if (!isWebOS()) return Promise.resolve({result: 'failed', detail: tt('screensaver.notRunningOnATv')});
-	const steps = installSteps(FILES, saverSettings(c));
-	const run = (i: number): Promise<SaverOutcome> => {
-		const step = steps[i];
-		return exec(withStatus(step.command), 30000).then(
-			(output): SaverOutcome | Promise<SaverOutcome> => {
-				if (i === steps.length - 1) return {result: parseSaverResult(output), detail: lastLine(output)};
-				const code = parseExit(output);
-				if (code !== 0) return {result: 'failed', detail: `${step.name}: ${lastLine(output) || 'exit ' + code}`};
-				return run(i + 1);
-			},
-			(error: Error): SaverOutcome => ({result: 'failed', detail: `${step.name}: ${failureReason(classifyFailure(error), error && error.message ? error.message : '')}`})
-		);
-	};
-	return run(0).then((outcome) => (outcome.result === 'applied' ? outcome : removeSaver().then(() => outcome)));
+	return loadHelpers({screensaverSh: 'screensaver/screensaver.sh', qml: 'screensaver/main.qml'}).then((files): Promise<SaverOutcome> => {
+		const steps = installSteps(files, saverSettings(c));
+		const run = (i: number): Promise<SaverOutcome> => {
+			const step = steps[i];
+			return exec(withStatus(step.command), 30000).then(
+				(output): SaverOutcome | Promise<SaverOutcome> => {
+					if (i === steps.length - 1) return {result: parseSaverResult(output), detail: lastLine(output)};
+					const code = parseExit(output);
+					if (code !== 0) return {result: 'failed', detail: `${step.name}: ${lastLine(output) || 'exit ' + code}`};
+					return run(i + 1);
+				},
+				(error: Error): SaverOutcome => ({result: 'failed', detail: `${step.name}: ${failureReason(classifyFailure(error), error && error.message ? error.message : '')}`})
+			);
+		};
+		return run(0).then((outcome) => (outcome.result === 'applied' ? outcome : removeSaver().then(() => outcome)));
+	}, (error: Error): SaverOutcome => ({result: 'failed', detail: failureReason(classifyFailure(error), error && error.message ? error.message : '')}));
 }
 
 export interface SaverReapplied extends SaverOutcome {

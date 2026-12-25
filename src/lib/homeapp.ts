@@ -4,9 +4,9 @@
 // The setting is read and changed through the Homebrew Channel's root shell: settingsservice answers an app's own Luna
 // call for it with "Access denied" (webOS 4.5), so this needs a rooted TV.
 
-import guardSh from '../homeapp/guard.sh?raw';
 import {exec} from './apps';
 import {APP_ID} from '../config/constants';
+import {loadHelper} from './helpertext';
 import {appExists} from './launch';
 import {log} from './log';
 import {isWebOS} from './luna';
@@ -20,7 +20,6 @@ import {t as tt} from '../i18n';
 export type {HomeAppResult};
 export {homeAppMessage};
 
-const lf = (text: string): string => text.replace(/\r\n?/g, '\n');     // plain line ends even from a Windows checkout
 const READ_COMMAND = `luna-send -n 1 -f ${SETTINGS_SERVICE}/getSystemSettings '${JSON.stringify(READ_PARAMS)}'`;
 
 /** The app the Home button opens: its id, '' when this TV has no such setting, null when it could not be read. */
@@ -61,12 +60,16 @@ function savedOnTv (): Promise<string> {
 
 /** The start-up check that puts `previous` back if Hearth is uninstalled (a failure is only logged: the method itself works). */
 function installGuard (previous: string): Promise<void> {
-	const steps = guardSteps(lf(guardSh), previous);
-	const run = (i: number): Promise<void> => (i >= steps.length ? Promise.resolve()
-		: exec(steps[i].command, 6000).then(() => run(i + 1)));
-	return run(0).catch((error: Error) => {
-		log(`Home app: the start-up check could not be written: ${error && error.message ? error.message : 'no answer'}`);
-		exec(REMOVE_GUARD_COMMAND, 5000).catch(() => undefined);
+	return loadHelper('homeapp/guard.sh').then((guardSh) => {
+		const steps = guardSteps(guardSh, previous);
+		const run = (i: number): Promise<void> => (i >= steps.length ? Promise.resolve()
+			: exec(steps[i].command, 6000).then(() => run(i + 1)));
+		return run(0).catch((error: Error) => {
+			log(`Home app: the start-up check could not be written: ${error && error.message ? error.message : 'no answer'}`);
+			exec(REMOVE_GUARD_COMMAND, 5000).catch(() => undefined);
+		});
+	}, (error: Error) => {
+		log(`Home app: the start-up check could not be loaded: ${error && error.message ? error.message : 'no answer'}`);
 	});
 }
 

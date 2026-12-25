@@ -3,16 +3,15 @@
 // tells the guard that Hearth reached its screen, and reads the boot trace for the Debug report. The decisions are in
 // bootguardflow.ts, the commands in bootguardsh.ts, the start-up script in src/bootguard/guard.sh.
 
-import guardSh from '../bootguard/guard.sh?raw';
 import {LEGACY} from '../config/features';
 import {exec} from './apps';
 import {guardAllowed, type GuardChange} from './bootguardcmd';
 import {planChange, planStart, traceLines} from './bootguardflow';
 import {installSteps, READ_MARKER_COMMAND, READ_TRACE_COMMAND, REACHED_COMMAND, REMOVE_GUARD_COMMAND, writeMarkerCommands} from './bootguardsh';
+import {loadHelper} from './helpertext';
 import {parseExit, withStatus} from './homehookcmd';
 import {isWebOS} from './luna';
 
-const lf = (text: string): string => text.replace(/\r\n?/g, '\n');      // the TV's shell reads a carriage return as part of the word
 const here = (): boolean => guardAllowed(LEGACY) && isWebOS();
 
 /** Runs the commands one after the other; false at the first one that does not end with exit code 0. */
@@ -30,7 +29,9 @@ export function noteGuardChange (change: GuardChange): Promise<boolean> {
 		const plan = planChange(text, change);
 		if (plan.action === 'remove') return run([REMOVE_GUARD_COMMAND]);
 		if (plan.action === 'marker') return run(writeMarkerCommands(plan.state));
-		return run(installSteps(lf(guardSh), plan.state).map((step) => step.command)).then((ok) => (ok ? true : run([REMOVE_GUARD_COMMAND]).then(() => false)));
+		return loadHelper('bootguard/guard.sh').then((guardSh) =>
+			run(installSteps(guardSh, plan.state).map((step) => step.command)).then((ok) => (ok ? true : run([REMOVE_GUARD_COMMAND]).then(() => false)))
+		);
 	}).catch(() => false);
 }
 

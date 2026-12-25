@@ -2,10 +2,9 @@
 // key filter and its script to the TV itself, so there is nothing to copy by hand. See src/remap/README.md for
 // how it works and how to undo it over SSH.
 
-import keyfilterJs from '../remap/keyfilter.js?raw';
-import applySh from '../remap/apply.sh?raw';
 import {exec} from './apps';
 import {classifyFailure, failureReason} from './failure';
+import {loadHelpers} from './helpertext';
 import {isWebOS} from './luna';
 import {lastLine, parseExit, withStatus} from './homehookcmd';
 import {t as tt} from '../i18n';
@@ -15,9 +14,6 @@ import {
 } from './remapcmd';
 
 export type {RemapResult};
-
-const lf = (text: string): string => text.replace(/\r\n?/g, '\n');     // plain line ends even from a Windows checkout
-const FILES = {keyfilterJs: lf(keyfilterJs), applySh: lf(applySh)};
 
 export interface RemapOutcome {
 	result: RemapResult;
@@ -29,20 +25,22 @@ export interface RemapOutcome {
  *  everything it added is removed again, and the outcome says why. */
 export function installRemap (remap: RemapConfig): Promise<RemapOutcome> {
 	if (!isWebOS()) return Promise.resolve({result: 'applied', detail: ''});
-	const steps = remapInstallSteps(FILES, remap);
-	const run = (i: number): Promise<RemapOutcome> => {
-		const step = steps[i];
-		return exec(withStatus(step.command), 15000).then(
-			(output): RemapOutcome | Promise<RemapOutcome> => {
-				if (i === steps.length - 1) return {result: parseRemapResult(output), detail: lastLine(output)};
-				const code = parseExit(output);
-				if (code !== 0) return {result: 'failed', detail: `${step.name}: ${lastLine(output) || 'exit ' + code}`};
-				return run(i + 1);
-			},
-			(error: Error): RemapOutcome => ({result: 'failed', detail: `${step.name}: ${failureReason(classifyFailure(error), error && error.message ? error.message : '')}`})
-		);
-	};
-	return run(0).then((outcome) => (outcome.result === 'applied' ? outcome : removeRemap().then(() => outcome)));
+	return loadHelpers({keyfilterJs: 'remap/keyfilter.js', applySh: 'remap/apply.sh'}).then((files): Promise<RemapOutcome> => {
+		const steps = remapInstallSteps(files, remap);
+		const run = (i: number): Promise<RemapOutcome> => {
+			const step = steps[i];
+			return exec(withStatus(step.command), 15000).then(
+				(output): RemapOutcome | Promise<RemapOutcome> => {
+					if (i === steps.length - 1) return {result: parseRemapResult(output), detail: lastLine(output)};
+					const code = parseExit(output);
+					if (code !== 0) return {result: 'failed', detail: `${step.name}: ${lastLine(output) || 'exit ' + code}`};
+					return run(i + 1);
+				},
+				(error: Error): RemapOutcome => ({result: 'failed', detail: `${step.name}: ${failureReason(classifyFailure(error), error && error.message ? error.message : '')}`})
+			);
+		};
+		return run(0).then((outcome) => (outcome.result === 'applied' ? outcome : removeRemap().then(() => outcome)));
+	}, (error: Error): RemapOutcome => ({result: 'failed', detail: failureReason(classifyFailure(error), error && error.message ? error.message : '')}));
 }
 
 /** A changed map: saved on the TV and handed to the filter at once. */

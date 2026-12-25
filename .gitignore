@@ -11,4 +11,6 @@ Project Progress/
 dist-legacy
 site/
 public/languages/
+public/helpers/
+public/data/
 scripts/.cache-*.mjs

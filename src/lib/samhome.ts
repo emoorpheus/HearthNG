@@ -1,10 +1,9 @@
 // "Replace LG Home with SAM" (2.0.3 R3; experimental, rooted only). Writes the stand-in and its script to the TV, switches
 // the method on or off, and keeps it in place. Commands: samhomecmd.ts. Scripts: src/takeover.
 
-import shimHtml from '../takeover/shim.html?raw';
-import takeoverSh from '../takeover/takeover.sh?raw';
 import {exec} from './apps';
 import {classifyFailure, failureReason} from './failure';
+import {loadHelpers} from './helpertext';
 import {isWebOS} from './luna';
 import {t as tt} from '../i18n';
 import {removeTakeover} from './takeover';
@@ -15,10 +14,6 @@ import {
 } from './samhomecmd';
 
 export type {SamResult, SamStatus};
-
-// plain line ends only: the TV's shell reads a carriage return as part of the word (same rule as the helper)
-const lf = (text: string): string => text.replace(/\r\n?/g, '\n');
-const FILES = {takeoverSh: lf(takeoverSh), shimHtml: lf(shimHtml)};
 
 export function getSamStatus (): Promise<SamStatus | null> {
 	if (!isWebOS()) return Promise.resolve(null);
@@ -50,13 +45,16 @@ function runSteps (steps: {name: string; command: string}[]): Promise<SamOutcome
  *  not end `applied`, everything it added is removed again. */
 export function installSamHome (): Promise<SamOutcome> {
 	if (!isWebOS()) return Promise.resolve({result: 'failed', detail: tt('homehook.notRunningOnATv')});
-	return runSteps(samInstallSteps(FILES)).then((failed): Promise<SamOutcome> => {
-		if (failed) return removeTakeover().then(() => failed);
-		return exec(SAM_ON_COMMAND, 120000).then(
-			(output): SamOutcome => ({result: parseSamResult(output), detail: lastLine(output)}),
-			(error: Error): SamOutcome => ({result: 'failed', detail: `${failureReason(classifyFailure(error), error && error.message ? error.message : '')}`})
-		).then((outcome) => (outcome.result === 'applied' || outcome.result === 'busy' ? outcome : removeTakeover().then(() => outcome)));
-	});
+	return loadHelpers({takeoverSh: 'takeover/takeover.sh', shimHtml: 'takeover/shim.html'}).then((files): Promise<SamOutcome> =>
+		runSteps(samInstallSteps(files)).then((failed): Promise<SamOutcome> => {
+			if (failed) return removeTakeover().then(() => failed);
+			return exec(SAM_ON_COMMAND, 120000).then(
+				(output): SamOutcome => ({result: parseSamResult(output), detail: lastLine(output)}),
+				(error: Error): SamOutcome => ({result: 'failed', detail: `${failureReason(classifyFailure(error), error && error.message ? error.message : '')}`})
+			).then((outcome) => (outcome.result === 'applied' || outcome.result === 'busy' ? outcome : removeTakeover().then(() => outcome)));
+		}),
+		(error: Error): SamOutcome => ({result: 'failed', detail: failureReason(classifyFailure(error), error && error.message ? error.message : '')})
+	);
 }
 
 export interface SamReapplied extends SamOutcome {
@@ -77,7 +75,10 @@ export function reapplySamHome (): Promise<SamReapplied> {
 			(): SamReapplied => ({result: 'failed', detail: '', fatal: false})
 		);
 		if (installed === SAM_VERSION) return apply();
-		return runSteps(samRewriteSteps(FILES)).then((failed) => (failed ? {...failed, fatal: false} : apply()));
+		return loadHelpers({takeoverSh: 'takeover/takeover.sh', shimHtml: 'takeover/shim.html'}).then(
+			(files) => runSteps(samRewriteSteps(files)).then((failed) => (failed ? {...failed, fatal: false} : apply())),
+			(error: Error): SamReapplied => ({result: 'failed', detail: failureReason(classifyFailure(error), error && error.message ? error.message : ''), fatal: false})
+		);
 	});
 }
 

@@ -68,7 +68,7 @@ await build({
     b.onResolve({filter: /^\.\/(apps|luna|launch|log)$/}, (a) => ({path: a.path.slice(2) + '-stub', namespace: 'stub'}));
     b.onLoad({filter: /.*/, namespace: 'stub'}, (a) => ({loader: 'js', contents: ({
       'raw-stub': 'export default "#!/bin/sh\\n";',
-      'apps-stub': 'export const exec = (cmd) => globalThis.tvExec(cmd);',
+      'apps-stub': `export const exec = (cmd) => globalThis.tvExec(cmd); export const shellQuote = (v) => "'" + String(v).replace(/'/g, "'\\\\''") + "'";`,
       'luna-stub': 'export const isWebOS = () => true; export const lunaCall = () => Promise.reject(new Error("no luna here"));',
       'launch-stub': 'export const appExists = () => Promise.resolve(false);',
       'log-stub': 'export const log = () => undefined;'

@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'preact/hooks';
 import {PickerIcon} from '../components/Glyph';
 import {useKeys, clamp, type NavKey} from '../hooks/useKeys';
-import {countries, type Country} from '../lib/cities';
+import {countries, loadCountries, type Country} from '../lib/cities';
 import {searchCities} from '../lib/weathernet';
 import {themeCities} from '../lib/theme';
 import type {City} from '../lib/weather';
@@ -33,8 +33,16 @@ export function CityPicker ({allowShell, onChoose, onClose}: Props) {
 	const [failed, setFailed] = useState(false);
 	const [index, setIndex] = useState(0);
 	const [country, setCountry] = useState<Country | null>(null);   // W3: the country whose cities are shown (null: the country list)
+	const [countryList, setCountryList] = useState<Country[]>(() => countries());
 	const countryIndex = useRef(0);                                  // where the country list was left
 	const input = useRef<HTMLInputElement>(null);
+
+	useEffect(() => {
+		if (countryList.length) return;
+		let alive = true;
+		loadCountries().then((list) => { if (alive) setCountryList(list); });
+		return () => { alive = false; };
+	}, []);
 
 	const rows: CityRow[] = [];
 	if (results === null) {
@@ -42,7 +50,7 @@ export function CityPicker ({allowShell, onChoose, onClose}: Props) {
 		const fromTheme = themeCities();          // P81: the loaded theme's cities are added to the list (first)
 		if (country === null) fromTheme.forEach((c) => rows.push({key: 't' + c.name + c.lat, kind: 'city', label: c.name, detail: c.detail, city: c}));
 		if (country === null) {
-			countries().forEach((c) => rows.push({key: 'k' + c.name, kind: 'country', label: c.name, detail: c.cities.slice(0, 3).map((x) => x.name).join(', ') + (c.cities.length > 3 ? ' …' : '')}));
+			countryList.forEach((c) => rows.push({key: 'k' + c.name, kind: 'country', label: c.name, detail: c.cities.slice(0, 3).map((x) => x.name).join(', ') + (c.cities.length > 3 ? ' …' : '')}));
 		} else {
 			rows.push({key: 'cback', kind: 'back', label: tt('citypicker.backToTheList')});
 			country.cities.filter((p) => !fromTheme.some((t) => t.name === p.name && Math.abs(t.lat - p.lat) < 0.01)).forEach((c) => rows.push({key: c.name + c.lat, kind: 'city', label: c.name, detail: c.detail, city: c}));
@@ -76,7 +84,7 @@ export function CityPicker ({allowShell, onChoose, onClose}: Props) {
 		const row = rows[i];
 		if (!row) return;
 		if (row.kind === 'search') { setIndex(i); setTyping(true); }
-		else if (row.kind === 'country') { countryIndex.current = i; setCountry(countries().filter((c) => 'k' + c.name === row.key)[0] || null); setIndex(1); }
+		else if (row.kind === 'country') { countryIndex.current = i; setCountry(countryList.filter((c) => 'k' + c.name === row.key)[0] || null); setIndex(1); }
 		else if (row.kind === 'back' && results === null) { setCountry(null); setIndex(countryIndex.current); }
 		else if (row.kind === 'back') { setResults(null); setIndex(0); }
 		else if (row.kind === 'city' && row.city) onChoose(row.city);
@@ -91,7 +99,7 @@ export function CityPicker ({allowShell, onChoose, onClose}: Props) {
 			default: break;
 		}
 		return true;
-	}, [rows.length, index, results, busy, failed, country]);
+	}, [rows.length, index, results, busy, failed, country, countryList]);
 
 	useKeys(handleKey, !typing);
 

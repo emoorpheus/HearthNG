@@ -2,8 +2,8 @@
 // src/poweron/README.md for the limits and how to undo it over SSH. Needs a rooted TV: the files belong to root, so
 // everything goes through the Homebrew Channel's root shell.
 
-import guardSh from '../poweron/guard.sh?raw';
 import {exec} from './apps';
+import {loadHelper} from './helpertext';
 import {log} from './log';
 import {isWebOS} from './luna';
 import type {InstallStep} from './homehookcmd';
@@ -16,7 +16,6 @@ import {t as tt} from '../i18n';
 export type {PowerOnResult, PowerOnStatus};
 export {powerOnMessage};
 
-const lf = (text: string): string => text.replace(/\r\n?/g, '\n');     // plain line ends even from a Windows checkout
 const why = (error: unknown): string => (error && (error as Error).message ? (error as Error).message : tt('poweron.noAnswer'));
 
 /** What is on the TV, or null when it could not be read. */
@@ -51,7 +50,8 @@ export function setPowerOnApp (appId: string, network = false): Promise<PowerOnO
 			let override: string;
 			try { override = buildOverride(stock, appId, network); }
 			catch { throw new Error("the TV's start-up file is not the kind Hearth knows"); }
-			return run(writeSteps(lf(guardSh), override, appId))
+			return loadHelper('poweron/guard.sh')
+				.then((guardSh) => run(writeSteps(guardSh, override, appId)))
 				.then(() => exec(READ_NEW_COMMAND, 6000))
 				.then((written) => {
 					if (written.trim() !== override.trim()) throw new Error('the file did not read back the same');

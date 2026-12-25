@@ -1,9 +1,9 @@
 // "LG preloaded apps" (rooted TVs): reads LG's list of preloaded apps, switches one off or back, and tells the TV's preload
 // manager again at each start of Hearth. See preloadcmd.ts for the pure parts and src/preload/preload.sh for the script.
 
-import preloadSh from '../preload/preload.sh?raw';
 import {exec} from './apps';
 import {classifyFailure, failureReason} from './failure';
+import {loadHelper} from './helpertext';
 import {isWebOS} from './luna';
 import {
 	APPLY_COMMAND, changeSteps, installSteps, offeredApps, parseRead, parseSetResult, planChange, planReset, PRELOAD_VERSION, READ_COMMAND, VERSION_COMMAND,
@@ -12,8 +12,6 @@ import {
 
 export {preloadMessage} from './preloadcmd';
 export type {PreloadApp, SetResult};
-
-const SCRIPT = preloadSh.replace(/\r\n?/g, '\n');
 
 export interface PreloadView {
 	/** this TV has a list of preloaded apps */
@@ -37,7 +35,10 @@ function runSteps (steps: PreloadStep[]): Promise<string> {
 
 /** Writes the script when the copy on the TV is older or missing. */
 function ensureScript (): Promise<void> {
-	return exec(VERSION_COMMAND, 6000).then((out) => (out.trim() === PRELOAD_VERSION ? undefined : runSteps(installSteps(SCRIPT)).then(() => undefined)));
+	return exec(VERSION_COMMAND, 6000).then((out) => {
+		if (out.trim() === PRELOAD_VERSION) return undefined;
+		return loadHelper('preload/preload.sh').then((script) => runSteps(installSteps(script)).then(() => undefined));
+	});
 }
 
 /** LG's list as it is now, with what Hearth switched off. `titles` maps an app id to its name (an app with no name is not installed). */

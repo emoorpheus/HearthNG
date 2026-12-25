@@ -5,8 +5,10 @@ declare const __WEATHER__: boolean | undefined;
 
 export const WEATHER_ENABLED: boolean = typeof __WEATHER__ === 'undefined' ? true : __WEATHER__;
 
-/** The "Tests" tab (what a TV allows a web app to do) is in every build; Settings shows it with the Debug tab (Options → Show the Debug tab). */
-export const PROBE_ENABLED = true;
+declare const __PROBE__: boolean | undefined;
+
+/** The "Tests" tab is excluded by default; build with HEARTH_PROBE=1 to include it. */
+export const PROBE_ENABLED: boolean = typeof __PROBE__ !== 'undefined' ? __PROBE__ : false;
 
 declare const __LEGACY__: boolean | undefined;
 
