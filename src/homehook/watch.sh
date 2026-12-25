@@ -81,6 +81,7 @@ HANDLE_MAX="${HANDLE_MAX:-60}"        # one report handled for this many s: the 
 SILENT_MAX="${SILENT_MAX:-3}"         # after this many quiet subscriptions: ask once a second instead (poll_loop)
 CHECK_NAP="${CHECK_NAP:-sleep}"
 LAST_REPORT="${LAST_REPORT:-/tmp/launcher-homehook-last-report}"   # the last report from the subscription
+LAST_USER_APP_FILE="${LAST_USER_APP_FILE:-/tmp/launcher-homehook-last-user-app}"   # last user app seen (shared with wake_loop)
 HANDLING="${HANDLING:-/tmp/launcher-homehook-handling}"            # while a report is handled: the uptime (whole s) it began
 SILENT_FLAG="${SILENT_FLAG:-/tmp/launcher-homehook-silent}"        # check_loop ended a quiet subscription (holds why)
 POLLING="${POLLING:-/tmp/launcher-homehook-polling}"               # exists while poll_loop asks once a second
@@ -103,10 +104,10 @@ OPENING_FLAG="${OPENING_FLAG:-/tmp/launcher-opening}" # written by the launcher 
 EMPTY_DELAY="${EMPTY_DELAY:-1.5}"     # the foreground must stay empty this many s (a sleep without fractions waits 1 s)
 GONE_DELAY="${GONE_DELAY:-5}"         # launcher not found: look again after this many s (files vanish during an update)
 ALLOW_MAX_S="${ALLOW_MAX_S:-30}"      # ALLOW is dropped if LG Home did not come to the front within this time
-VERIFY_TRIES="${VERIFY_TRIES:-8}"     # asks again this many times, then closes the launcher and starts it again
+VERIFY_TRIES="${VERIFY_TRIES:-18}"    # asks again this many times, then closes the launcher and starts it again
 RESTART_WAIT="${RESTART_WAIT:-30}"    # seconds to wait for the launcher after that restart
 # VERIFY_WINDOW, s: longer than a whole check, so checks never overlap. With the defaults a check takes
-# (VERIFY_TRIES + 1) + 1 + RESTART_WAIT = 40 s, with FAILSAFE=1 up to FAILSAFE_EXIT_WAIT + FAILSAFE_TRIES * FAILSAFE_WAIT
+# (VERIFY_TRIES + 1) + 1 + RESTART_WAIT = 50 s, with FAILSAFE=1 up to FAILSAFE_EXIT_WAIT + FAILSAFE_TRIES * FAILSAFE_WAIT
 # = 20 s more, plus the time the luna-send calls take.
 VERIFY_WINDOW="${VERIFY_WINDOW:-90}"
 NAP="${NAP:-sleep}"
@@ -121,7 +122,65 @@ LAUNCH_URI="luna://com.webos.applicationManager/launch"
 
 # Seconds since boot with hundredths: /proc/uptime does not depend on the TV's clock.
 uptime_now () { _up=; read -r _up _rest 2>/dev/null < "$UPTIME_FILE"; echo "${_up:-0}"; }
-log () { echo "$(uptime_now) watcher: $*" >> "$LOG"; }
+_log_n=0
+rotate_log () {
+    [ -f "$LOG" ] || return 0
+    _rl_sz=$(wc -c < "$LOG" 2>/dev/null | tr -d ' \t\r\n')
+    case "$_rl_sz" in ''|*[!0-9]*) return 0 ;; esac
+    if [ "$_rl_sz" -gt 65536 ]; then
+        tail -n 200 "$LOG" > "$LOG.tmp.$$" 2>/dev/null && mv -f "$LOG.tmp.$$" "$LOG" 2>/dev/null
+    fi
+}
+log () {
+    if [ "$_log_n" -eq 0 ] || [ "$_log_n" -ge 50 ]; then _log_n=0; rotate_log; fi
+    _log_n=$((_log_n + 1))
+    echo "$(uptime_now) watcher: $*" >> "$LOG"
+}
+# BusyBox-safe iterative descendant listing and termination.
+list_children () {
+    _lc_p="$1"
+    if [ -r /proc/self/stat ]; then
+        for _lc_s in /proc/[0-9]*/stat; do
+            _lc_line=
+            { read -r _lc_line < "$_lc_s"; } 2>/dev/null || continue
+            _lc_rest=${_lc_line##*) }
+            set -- $_lc_rest
+            if [ "${2:-}" = "$_lc_p" ]; then
+                _lc_id=${_lc_s%/stat}
+                echo "${_lc_id##*/}"
+            fi
+        done
+    else
+        ps -o pid=,ppid= 2>/dev/null | awk -v p="$_lc_p" '$2 == p { print $1 }'
+    fi
+}
+kill_tree () {
+    _kt_root="$1"; _kt_sig="${2:-TERM}"
+    case "$_kt_root" in ''|*[!0-9]*) return 0 ;; esac
+    _kt_queue="$_kt_root"
+    _kt_all=""
+    while [ -n "$_kt_queue" ]; do
+        _kt_cur=${_kt_queue%% *}
+        if [ "$_kt_cur" = "$_kt_queue" ]; then _kt_queue=""; else _kt_queue=${_kt_queue#* }; fi
+        for _kt_c in $(list_children "$_kt_cur"); do
+            case " $_kt_root $_kt_all $_kt_queue " in *" $_kt_c "*) continue ;; esac
+            _kt_all="$_kt_c${_kt_all:+ $_kt_all}"
+            _kt_queue="${_kt_queue:+$_kt_queue }$_kt_c"
+        done
+    done
+    for _kt_c in $_kt_all; do
+        kill -"$_kt_sig" "$_kt_c" 2>/dev/null
+    done
+}
+get_last_user_app () {
+    _lua=
+    [ -f "$LAST_USER_APP_FILE" ] && { read -r _lua < "$LAST_USER_APP_FILE"; } 2>/dev/null
+    echo "$_lua"
+}
+set_last_user_app () {
+    if [ -n "$1" ]; then printf '%s\n' "$1" > "$LAST_USER_APP_FILE" 2>/dev/null
+    else rm -f "$LAST_USER_APP_FILE" 2>/dev/null; fi
+}
 # >>> fdclean (the same lines in every helper; checked by scripts/test-fdclean.sh) >>>
 # #54: a helper started through the Homebrew service inherits its sockets (fds 3 and up) and a stuck registration can follow.
 # fdclean closes every fd above 2 in the process that runs it (use it in the background part, before `exec`); a shell that
@@ -235,7 +294,8 @@ empty_counts () {
     [ -n "$(home_pids)" ] && return 0
     if [ -d "$HOME_APP_DIR" ]; then
         _ec_up=$(uptime_now); _ec_up=${_ec_up%%.*}
-        [ "${_ec_up:-0}" -lt 75 ] && return 0
+        case "$_ec_up" in ''|*[!0-9]*) _ec_up=0 ;; esac
+        [ "$_ec_up" -lt 75 ] && return 0
     fi
     return 1
 }
@@ -280,9 +340,11 @@ standby_begin () {
 app_opening () {
     [ -f "$OPENING_FLAG" ] || return 1
     _ao_now=$(uptime_now); _ao_now=${_ao_now%%.*}
+    case "$_ao_now" in ''|*[!0-9]*) _ao_now=0 ;; esac
     _ao_t=; read -r _ao_t 2>/dev/null < "$OPENING_FLAG"
     _ao_ts=${_ao_t%%:*}
-    _ao_age=$(( ${_ao_now:-0} - ${_ao_ts:-0} ))
+    case "$_ao_ts" in ''|*[!0-9]*) rm -f "$OPENING_FLAG" 2>/dev/null; return 1 ;; esac
+    _ao_age=$(( _ao_now - _ao_ts ))
     if [ "$_ao_age" -ge 0 ] && [ "$_ao_age" -le 45 ]; then
         return 0
     fi
@@ -323,8 +385,9 @@ wake_open () {
         log "wake ($1): an app is opening: left as it is"
         return
     fi
-    if [ -n "$last_user_app" ] && ! is_system_transient_app "$last_user_app" && app_is_running "$last_user_app"; then
-        log "wake ($1): user app $last_user_app is running: left as it is"
+    _lua=$(get_last_user_app)
+    if [ -n "$_lua" ] && ! is_system_transient_app "$_lua" && app_is_running "$_lua"; then
+        log "wake ($1): user app $_lua is running: left as it is"
         return
     fi
     # (file times are compared to the second)
@@ -350,10 +413,12 @@ wake_open () {
 # jump of the clock (the system slept).
 wake_loop () {
     read -r wl_last _r < "$UPTIME_FILE"; wl_last=${wl_last%%.*}
+    case "$wl_last" in ''|*[!0-9]*) wl_last=0 ;; esac
     while kill -0 "$1" 2>/dev/null; do
         if [ -f "$STANDBY_FLAG" ]; then wl_poll=$WAKE_POLL_STANDBY; else wl_poll=$WAKE_POLL; fi
         $WAKE_NAP "$wl_poll"
         read -r wl_now _r < "$UPTIME_FILE"; wl_now=${wl_now%%.*}
+        case "$wl_now" in ''|*[!0-9]*) wl_now=0 ;; esac
         wl_jump=$((wl_now - wl_last - wl_poll)); wl_last=$wl_now
         [ -f "$STOPPED" ] && continue
         if [ "$wl_jump" -gt "$WAKE_JUMP" ]; then
@@ -366,12 +431,14 @@ wake_loop () {
             if tv_active; then rm -f "$STANDBY_FLAG"; : > "$WAKE_REF"; log "the TV is Active ($(power_line))"; wake_open "after sleep"; rm -f "$STANDBY_REF"
             else date +%s > "$STANDBY_FLAG"; log "the TV is still not Active ($(power_line)): waiting for it"; fi
             read -r wl_last _r < "$UPTIME_FILE"; wl_last=${wl_last%%.*}
+            case "$wl_last" in ''|*[!0-9]*) wl_last=0 ;; esac
         elif [ -f "$STANDBY_FLAG" ] && tv_active; then
             rm -f "$STANDBY_FLAG"; : > "$WAKE_REF"
             log "the TV is on again ($(power_line))"
             wake_open "after standby"
             rm -f "$STANDBY_REF"
             read -r wl_last _r < "$UPTIME_FILE"; wl_last=${wl_last%%.*}
+            case "$wl_last" in ''|*[!0-9]*) wl_last=0 ;; esac
         fi
     done
 }
@@ -475,6 +542,7 @@ loading_toast () {
 start_toast () {
     [ -n "$LOADING_TOAST" ] || return 0
     st_now=$(uptime_now); st_now="${st_now%%.*}"
+    case "$st_now" in ''|*[!0-9]*) st_now=0 ;; esac
     if [ -f "$TLOCK" ]; then
         st_began=$(cat "$TLOCK" 2>/dev/null)
         case "$st_began" in ''|*[!0-9]*) st_began=0 ;; esac
@@ -497,7 +565,9 @@ clear_stale_allow () {
         return 0
     fi
     now=$(date +%s)
-    since=$(cat "$ALLOW" 2>/dev/null); since="${since:-0}"
+    case "$now" in ''|*[!0-9]*) now=0 ;; esac
+    since=$(cat "$ALLOW" 2>/dev/null)
+    case "$since" in ''|*[!0-9]*) since=0 ;; esac
     if [ $((now - since)) -gt "$ALLOW_MAX_S" ]; then
         rm -f "$ALLOW"
         log "LG Home was allowed but never came to the front: replacing it again"
@@ -708,8 +778,10 @@ verify () {
 start_verify () {
     [ -n "$NO_VERIFY" ] && return
     now=$(uptime_now); now="${now%%.*}"
+    case "$now" in ''|*[!0-9]*) now=0 ;; esac
     if [ -f "$VLOCK" ]; then
-        began=$(cat "$VLOCK" 2>/dev/null); began="${began:-0}"
+        began=$(cat "$VLOCK" 2>/dev/null)
+        case "$began" in ''|*[!0-9]*) began=0 ;; esac
         age=$((now - began))
         [ "$age" -ge 0 ] && [ "$age" -lt "$VERIFY_WINDOW" ] && return
     fi
@@ -735,8 +807,6 @@ launcher_gone () {
 # One report from the TV about the app in front.
 takeover_noted=0
 asked=          # uptime_now when handle last asked for the launcher: for the "in front after N s" log line
-last_user_app=
-last_user_app_time=0
 handle () {
     line="$1"
     case "$line" in
@@ -768,8 +838,9 @@ handle () {
     fi
     # If foreground is transiently empty (during boot card switch or service init), but a user app is still running:
     # do NOT open the launcher and do NOT relaunch the app; simply ignore the transient empty frame.
-    if is_empty "$line" && [ -n "$last_user_app" ] && ! is_system_transient_app "$last_user_app" && app_is_running "$last_user_app"; then
-        log "transition: empty foreground while user app $last_user_app is running: ignored"
+    _lua=$(get_last_user_app)
+    if is_empty "$line" && [ -n "$_lua" ] && ! is_system_transient_app "$_lua" && app_is_running "$_lua"; then
+        log "transition: empty foreground while user app $_lua is running: ignored"
         return
     fi
     # no LG Home process to freeze (EMPTY_AS_HOME=auto) or EMPTY_AS_HOME=0: an empty foreground is left alone, as in
@@ -796,7 +867,7 @@ handle () {
             is_empty "$(front)" && ! tv_active && standby_begin
             return
         fi
-        last_user_app=
+        set_last_user_app ""
         asked=$(uptime_now)
         rm -f "$STANDBY_FLAG" "$STANDBY_REF"    # the TV is on: any standby is over
         open_launcher
@@ -813,8 +884,7 @@ handle () {
         clear_stale_allow
         _u_app=$(app_of "$line")
         if [ -n "$_u_app" ] && [ "$_u_app" != "(empty)" ] && ! is_system_transient_app "$_u_app"; then
-            last_user_app="$_u_app"
-            _u_now=$(uptime_now); last_user_app_time=${_u_now%%.*}
+            set_last_user_app "$_u_app"
         fi
     fi
 }
@@ -827,7 +897,9 @@ handle_bar () {
     case "$1" in *"\"foregroundId\":\"$LAUNCHER_ID\""*) return ;; esac
     if [ -f "$ALLOW" ]; then
         now="${FAKE_NOW:-$(date +%s)}"
-        since=$(cat "$ALLOW" 2>/dev/null); since="${since:-0}"
+        case "$now" in ''|*[!0-9]*) now=0 ;; esac
+        since=$(cat "$ALLOW" 2>/dev/null)
+        case "$since" in ''|*[!0-9]*) since=0 ;; esac
         rm -f "$ALLOW"
         [ $((now - since)) -le 10 ] && return
     fi
@@ -858,9 +930,11 @@ poll_loop () {
 # there is nothing to compare: 1.
 sub_check () {
     sc_h=; { read -r sc_h < "$HANDLING"; } 2>/dev/null
+    case "$sc_h" in ''|*[!0-9]*) sc_h= ;; esac
     if [ -n "$sc_h" ]; then
         sc_u=; { read -r sc_u _r < "$UPTIME_FILE"; } 2>/dev/null; sc_u=${sc_u%%.*}
-        if [ $(( ${sc_u:-0} - sc_h )) -ge "$HANDLE_MAX" ]; then sc_why="one report has been handled for $(( ${sc_u:-0} - sc_h )) s"; return 0; fi
+        case "$sc_u" in ''|*[!0-9]*) sc_u=0 ;; esac
+        if [ $(( sc_u - sc_h )) -ge "$HANDLE_MAX" ]; then sc_why="one report has been handled for $(( sc_u - sc_h )) s"; return 0; fi
         return 1
     fi
     sc_f=$(front)
@@ -890,7 +964,7 @@ check_loop () {
         log "the subscription has gone quiet ($sc_why; $CHECK_MISSES checks $CHECK_EVERY s apart): subscribing again ($cl_n of $SILENT_MAX)"
         echo "$sc_why" > "$SILENT_FLAG"
         # KILL at once (a quiet or stuck luna-send may not end on TERM): a second pass later could hit the new one
-        pkill -9 -P "$1" 2>/dev/null
+        kill_tree "$1" 9
         [ "$cl_n" -ge "$SILENT_MAX" ] && return 0
     done
 }
@@ -913,7 +987,8 @@ freeze_at_start () {
 boot_freeze_monitor () {
     while kill -0 "$1" 2>/dev/null; do
         _bf_up=$(uptime_now); _bf_up=${_bf_up%%.*}
-        [ "${_bf_up:-0}" -ge 75 ] && return 0
+        case "$_bf_up" in ''|*[!0-9]*) _bf_up=0 ;; esac
+        [ "$_bf_up" -ge 75 ] && return 0
         if [ ! -f "$ALLOW" ] && [ ! -f "$STOPPED" ] && ! takeover_active; then
             if [ -n "$(home_pids)" ]; then
                 freeze_home
@@ -957,9 +1032,10 @@ if [ -f "$PIDFILE" ]; then
     fi
 fi
 echo $$ > "$PIDFILE"
-rm -f "$VLOCK" "$TLOCK" "$STANDBY_FLAG" "$STANDBY_REF" "$SILENT_FLAG" "$POLLING" "$OPENING_FLAG"
+rm -f "$VLOCK" "$TLOCK" "$STANDBY_FLAG" "$STANDBY_REF" "$SILENT_FLAG" "$POLLING" "$LAST_USER_APP_FILE"
+app_opening >/dev/null 2>/dev/null || true
 # Stopping does not unfreeze LG Home: only stock.sh, stop.sh, FAILSAFE and turning the helper off do.
-trap 'pkill -P $$ 2>/dev/null; log "stopped (pid $$), LG Home is left as it is"; [ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE"; exit 0' TERM INT
+trap 'kill_tree "$$" TERM; log "stopped (pid $$), LG Home is left as it is"; [ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE"; exit 0' TERM INT
 if [ -s "$KEEP_FLAG" ]; then _kr=on; else _kr=off; fi
 log "started (pid $$, $APP_NAME $LAUNCHER_ID, THAW_ON_LAUNCH=$THAW_ON_LAUNCH, FAILSAFE=$FAILSAFE, THAW_ON_STANDBY=$THAW_ON_STANDBY, EMPTY_DELAY=$EMPTY_DELAY, EMPTY_AS_HOME=$EMPTY_AS_HOME, Keep Hearth ready: $_kr)"
 
@@ -980,7 +1056,8 @@ fi
 
 freeze_at_start
 _init_up=$(uptime_now); _init_up=${_init_up%%.*}
-if [ "${_init_up:-0}" -lt 75 ] && [ -d "$HOME_APP_DIR" ]; then
+case "$_init_up" in ''|*[!0-9]*) _init_up=0 ;; esac
+if [ "$_init_up" -lt 75 ] && [ -d "$HOME_APP_DIR" ]; then
     ( boot_freeze_monitor $$ </dev/null >/dev/null 2>&1 & )
 fi
 ( wake_loop $$ </dev/null >/dev/null 2>&1 & )   # the TV turning on after standby
@@ -997,7 +1074,7 @@ while :; do
     # only: no extra process per report).
     "$LUNA" -i "$FRONT_URI" '{"subscribe":true}' 2>/dev/null | while IFS= read -r report; do
         kill -0 $$ 2>/dev/null || exit 0      # the main process was killed with kill -9: do not run on as an orphan
-        hu=; { read -r hu _r < "$UPTIME_FILE"; } 2>/dev/null; echo "${hu%%.*}" > "$HANDLING"
+        hu=; { read -r hu _r < "$UPTIME_FILE"; } 2>/dev/null; hu=${hu%%.*}; case "$hu" in ''|*[!0-9]*) hu=0 ;; esac; echo "$hu" > "$HANDLING"
         printf '%s\n' "$report" > "$LAST_REPORT"
         handle "$report"
         : > "$HANDLING"

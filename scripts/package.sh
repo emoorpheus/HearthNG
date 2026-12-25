@@ -7,6 +7,8 @@ npm run build >/dev/null || { echo "build failed" >&2; exit 1; }
 # Ship this project's own licence next to the third-party ones (public/licenses/).
 mkdir -p dist/licenses
 cp LICENSE dist/licenses/LICENSE.txt
+# Strip macOS metadata files so they are never bundled into the .ipk.
+find dist services/com.hearthng.launcher.ssap toast \( -name '.DS_Store' -o -name '._*' \) -type f -exec rm -f {} + 2>/dev/null || true
 mkdir -p build
 rm -f build/*.ipk
 ARES="./node_modules/.bin/ares-package"

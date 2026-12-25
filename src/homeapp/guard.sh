@@ -15,6 +15,9 @@ DIR="${DIR:-/media/developer/launcher-homeapp}"
 LINK="${LINK:-/var/lib/webosbrew/init.d/46-launcher-homeapp}"
 LAUNCHER_ID="${LAUNCHER_ID:-com.hearthng.launcher}"
 LAUNCHER="${LAUNCHER:-/media/developer/apps/usr/palm/applications/$LAUNCHER_ID}"
+APPS_DIR="${APPS_DIR:-$(dirname "$LAUNCHER")}"
+BOOT_WAIT="${BOOT_WAIT:-15}"
+case "$BOOT_WAIT" in ''|*[!0-9]*) BOOT_WAIT=15 ;; esac
 LUNA="${LUNA_SEND:-luna-send}"
 NAP="${NAP:-sleep}"                      # tests set it to "true" so nothing waits
 TRIES="${TRIES:-24}"
@@ -22,9 +25,22 @@ LOG="${LOG:-/tmp/launcher-homeapp.log}"
 SETTINGS=luna://com.webos.settingsservice
 
 log () { echo "$(date '+%H:%M:%S') homeapp: $*" >> "$LOG"; }
+wait_for_apps_dir () {
+    _w=0
+    while [ ! -d "$APPS_DIR" ] && [ "$_w" -lt "$BOOT_WAIT" ]; do
+        $NAP 1
+        _w=$((_w + 1))
+    done
+    [ -d "$APPS_DIR" ]
+}
 
 check () {
     [ -f "$LAUNCHER/appinfo.json" ] && { echo installed; return 0; }   # Hearth is still there: nothing to do
+    if ! wait_for_apps_dir; then
+        log "apps directory $APPS_DIR is not mounted yet: leaving configuration untouched"
+        echo "waiting"; return 0
+    fi
+    [ -f "$LAUNCHER/appinfo.json" ] && { echo installed; return 0; }
     n=0
     while :; do
         reply=$("$LUNA" -n 1 "$SETTINGS/getSystemSettings" '{"category":"general","keys":["defaultApps"]}' 2>/dev/null | tr -d '\n ')

@@ -46,6 +46,7 @@ LINK="${LINK:-/var/lib/webosbrew/init.d/47-launcher-takeover}"
 FLAG="${FLAG:-$DIR/enabled}"
 LOG="${LOG:-/tmp/launcher-takeover.log}"
 LOCK="${LOCK:-/tmp/launcher-takeover.lock}"
+LOCK_DIR="${LOCK}.d"
 GUARD_PID="${GUARD_PID:-/tmp/launcher-takeover-guard.pid}"
 PROC="${PROC:-/proc}"
 MOUNTS="${MOUNTS:-/proc/mounts}"
@@ -59,11 +60,15 @@ SYSTEMCTL="${SYSTEMCTL:-systemctl}"
 KILLALL="${KILLALL:-killall}"
 BLOCK_SCHEMA="${BLOCK_SCHEMA:-/etc/palm/schemas/sam/applicationManager.blockSystemApp.schema}"
 ALLOW_RESTART="${ALLOW_RESTART:-$DIR/allow-restart}"   # the user's permission to restart sam
-METHOD="${METHOD:-$DIR/method}"                        # says "restart" once the takeover has needed a restart of sam
+METHOD="${METHOD:-$DIR/method}"                        # cached SAM rescan method: nudge, block, scan or restart
 BOOT_ATTEMPT="${BOOT_ATTEMPT:-$DIR/boot-attempt}"      # present while a start-up takeover has not been seen to finish
 UPTIME_FILE="${UPTIME_FILE:-/proc/uptime}"
 WATCH_PID="${WATCH_PID:-/tmp/launcher-takeover-watch.pid}"
+WATCH_VER="${WATCH_VER:-/tmp/launcher-takeover-watch.ver}"
+EMPTY_PID="${EMPTY_PID:-/tmp/launcher-takeover-empty.pid}"
+EMPTY_SEQ="${EMPTY_SEQ:-/tmp/launcher-takeover-empty.seq}"
 VERIFY_PID="${VERIFY_PID:-/tmp/launcher-takeover-verify.pid}"
+KEEP_FLAG="${KEEP_FLAG:-/media/developer/launcher-keepready/on}"
 DEBOUNCE_S="${DEBOUNCE_S:-1}"
 FRONT_URI=luna://com.webos.applicationManager/getForegroundAppInfo
 RUNNING_URI=luna://com.webos.applicationManager/running
@@ -100,6 +105,49 @@ fdnote () { set -- /proc/self/fd/*; echo "fds=$#"; }
 keep_log () { cp "$LOG" "$KEEP_LOG" 2>/dev/null; }
 lsend () { "$LUNA" -n 1 "$@" 2>/dev/null; }
 flat () { tr -d '\n' | tr -s ' ' | cut -c1-240; }
+
+# BusyBox-safe iterative descendant listing and termination.
+list_children () {
+    _lc_p="$1"
+    if [ -r /proc/self/stat ]; then
+        for _lc_s in /proc/[0-9]*/stat; do
+            _lc_line=
+            { read -r _lc_line < "$_lc_s"; } 2>/dev/null || continue
+            _lc_rest=${_lc_line##*) }
+            set -- $_lc_rest
+            if [ "${2:-}" = "$_lc_p" ]; then
+                _lc_id=${_lc_s%/stat}
+                echo "${_lc_id##*/}"
+            fi
+        done
+    else
+        ps -o pid=,ppid= 2>/dev/null | awk -v p="$_lc_p" '$2 == p { print $1 }'
+    fi
+}
+kill_tree () {   # kill_tree PID [SIGNAL] [PATTERN]
+    _kt_root="$1"; _kt_sig="${2:-TERM}"; _kt_pat="${3:-}"
+    case "$_kt_root" in ''|*[!0-9]*) return 0 ;; esac
+    _kt_queue="$_kt_root"
+    _kt_all=""
+    while [ -n "$_kt_queue" ]; do
+        _kt_cur=${_kt_queue%% *}
+        if [ "$_kt_cur" = "$_kt_queue" ]; then _kt_queue=""; else _kt_queue=${_kt_queue#* }; fi
+        for _kt_c in $(list_children "$_kt_cur"); do
+            case " $_kt_root $_kt_all $_kt_queue " in *" $_kt_c "*) continue ;; esac
+            _kt_all="$_kt_c${_kt_all:+ $_kt_all}"
+            _kt_queue="${_kt_queue:+$_kt_queue }$_kt_c"
+        done
+    done
+    for _kt_c in $_kt_all; do
+        if [ -n "$_kt_pat" ]; then
+            _kt_cmd=$(tr '\0' ' ' < "/proc/$_kt_c/cmdline" 2>/dev/null)
+            [ -n "$_kt_cmd" ] || _kt_cmd=$(ps -o args= -p "$_kt_c" 2>/dev/null)
+            case "$_kt_cmd" in *"$_kt_pat"*) kill -"$_kt_sig" "$_kt_c" 2>/dev/null ;; esac
+        else
+            kill -"$_kt_sig" "$_kt_c" 2>/dev/null
+        fi
+    done
+}
 
 is_mounted () { grep -q " $APP_DIR " "$MOUNTS" 2>/dev/null; }
 
@@ -278,37 +326,77 @@ sam_restart () {
     keep_log
 }
 
-# Makes sam report web or native for LG Home: gently where the TV allows, by restarting sam only where the user allowed it.
+# Makes sam report web or native for LG Home: tries the cached method first, then gently where the TV allows,
+# and by restarting sam only where the user allowed it.
+sam_scan () {
+    reply=$(lsend luna://com.webos.applicationManager/scan '{}' | flat)
+    log "scan said: ${reply:-nothing}"
+    if echo "$reply" | grep -q '"returnValue": *true'; then
+        wait_for "$1" 8 && return 0
+        log "scan did not make sam report $1"
+    fi
+    return 1
+}
+try_method () {   # try_method nudge|block|scan|restart web|native
+    _tm_m="$1"; _tm_want="$2"
+    case "$_tm_m" in
+        nudge)
+            if sam_nudge; then
+                wait_for "$_tm_want" && return 0
+                log "the blocked-app list nudge did not make sam report $_tm_want"
+            else
+                log "no usable blocked-app list on this TV"
+            fi
+            return 1 ;;
+        block)
+            if sam_reread_app "$LG_HOME"; then
+                wait_for "$_tm_want" && return 0
+                log "the block and release did not make sam report $_tm_want"
+            fi
+            return 1 ;;
+        scan)
+            sam_scan "$_tm_want"; return $? ;;
+        restart)
+            sam_restart
+            if wait_for "$_tm_want" 20; then return 0; fi
+            log "sam did not report $_tm_want after being restarted"
+            return 1 ;;
+    esac
+    return 1
+}
+record_method () {   # record_method METHOD web|native
+    if [ "$2" = web ]; then echo "$1" > "$METHOD"; else rm -f "$METHOD"; fi
+}
 reread () {   # reread web|native
     want="$1"
     [ "$(sam_type)" = "$want" ] && return 0
+    cached=$(cat "$METHOD" 2>/dev/null)
+    case "$cached" in block|nudge|scan|restart) ;; *) cached= ;; esac
+    if [ -n "$cached" ]; then
+        if [ "$cached" != restart ] || restart_allowed; then
+            if try_method "$cached" "$want"; then
+                record_method "$cached" "$want"
+                return 0
+            fi
+            log "cached method ($cached) did not make sam report $want; trying fallbacks"
+        fi
+    fi
     if gentle_possible; then
-        if sam_nudge; then
-            wait_for "$want" && return 0
-            log "the blocked-app list nudge did not make sam report $want"
-        else
-            log "no usable blocked-app list on this TV"
-        fi
-        if sam_reread_app "$LG_HOME"; then
-            wait_for "$want" && return 0
-            log "the block and release did not make sam report $want"
-        fi
-        reply=$(lsend luna://com.webos.applicationManager/scan '{}' | flat)
-        log "scan said: ${reply:-nothing}"
-        if echo "$reply" | grep -q '"returnValue": *true'; then
-            wait_for "$want" 8 && return 0
-            log "scan did not make sam report $want"
-        fi
+        for _rm in nudge block scan; do
+            [ "$_rm" = "$cached" ] && continue
+            if try_method "$_rm" "$want"; then
+                record_method "$_rm" "$want"
+                return 0
+            fi
+        done
     else
         log "this TV has no gentle way to make sam read LG Home again (no blocked-app list, no blockSystemApp)"
     fi
-    if restart_allowed; then
-        sam_restart
-        if wait_for "$want" 20; then
-            if [ "$want" = web ]; then echo restart > "$METHOD"; else rm -f "$METHOD"; fi
+    if [ "$cached" != restart ] && restart_allowed; then
+        if try_method restart "$want"; then
+            record_method restart "$want"
             return 0
         fi
-        log "sam did not report $want after being restarted"
     fi
     return 1
 }
@@ -373,14 +461,41 @@ do_umount () {
 }
 
 lock () {
+    # Legacy plain-file $LOCK compatibility: treat a live PID there as busy.
     if [ -f "$LOCK" ]; then
-        other=$(cat "$LOCK" 2>/dev/null)
-        if [ -n "$other" ] && [ "$other" != "$$" ] && kill -0 "$other" 2>/dev/null; then return 1; fi
+        _lother=$(cat "$LOCK" 2>/dev/null)
+        case "$_lother" in ''|*[!0-9]*) _lother= ;; esac
+        if [ -n "$_lother" ] && [ "$_lother" != "$$" ] && kill -0 "$_lother" 2>/dev/null; then return 1; fi
+        rm -f "$LOCK" 2>/dev/null
     fi
-    echo "$$" > "$LOCK"
-    return 0
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+        echo "$$" > "$LOCK_DIR/pid"
+        return 0
+    fi
+    _lother=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+    case "$_lother" in ''|*[!0-9]*) _lother= ;; esac
+    if [ -z "$_lother" ]; then
+        # Another process may have just run mkdir before writing $LOCK_DIR/pid; re-check briefly before assuming stale.
+        $NAP 1
+        _lother=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+        case "$_lother" in ''|*[!0-9]*) _lother= ;; esac
+        if [ -z "$_lother" ] && [ -d "$LOCK_DIR" ]; then
+            rm -rf "$LOCK_DIR" 2>/dev/null
+        fi
+    fi
+    if [ -n "$_lother" ] && [ "$_lother" != "$$" ] && kill -0 "$_lother" 2>/dev/null; then return 1; fi
+    if [ -n "$_lother" ]; then rm -rf "$LOCK_DIR" 2>/dev/null; fi
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+        echo "$$" > "$LOCK_DIR/pid"
+        return 0
+    fi
+    return 1
 }
-unlock () { rm -f "$LOCK"; }
+unlock () {
+    _lowner=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+    if [ "$_lowner" = "$$" ]; then rm -rf "$LOCK_DIR" 2>/dev/null; fi
+    rm -f "$LOCK" 2>/dev/null
+}
 
 # LG Home back in its own place: unmount, make sam read LG's manifest, and only then close the shim's page.
 # (Changing the app's type under a running instance leaves the TV with a black screen, so the page goes last.)
@@ -400,6 +515,9 @@ put_back () {
 take_inner () {
     [ -f "$LAUNCHER/appinfo.json" ] || { log "Hearth is not installed: leaving LG Home alone"; echo launcher-missing; return 2; }
     [ -f "$DIR/shim.html" ] || { log "shim.html is missing"; echo files-missing; return 4; }
+    if is_mounted && [ "$(sam_type)" = web ] && [ -f "$STAGE/appinfo.json" ] && cmp -s "$DIR/shim.html" "$STAGE/index.html" 2>/dev/null; then
+        start_watcher; echo applied; return 0
+    fi
     stage || { log "could not write the shim"; echo failed; return 1; }
     if is_mounted && [ "$(sam_type)" = web ]; then start_watcher; echo applied; return 0; fi
     if ! gentle_possible && ! restart_allowed; then
@@ -425,6 +543,7 @@ take_inner () {
     log "sam did not take the shim as LG Home: undoing"
     probe refused
     put_back
+    rm -f "$METHOD"
     probe after-undo
     echo sam-refused
     return 3
@@ -432,9 +551,12 @@ take_inner () {
 
 take () {
     lock || { echo busy; return 5; }
+    trap 'unlock' EXIT
+    trap 'unlock; exit 143' TERM INT
     take_inner
     rc=$?
     unlock
+    trap - EXIT TERM INT
     return $rc
 }
 
@@ -442,8 +564,37 @@ last_word () { tail -n 1; }
 
 alive () { [ -f "$1" ] && other=$(cat "$1" 2>/dev/null) && [ -n "$other" ] && kill -0 "$other" 2>/dev/null; }
 
+is_positive_delay () {
+    case "$1" in
+        ""|0|0.0|0.00|*[!0-9.]*) return 1 ;;
+        *.*) return 0 ;;
+        *) [ "$1" -gt 0 ] 2>/dev/null ;;
+    esac
+}
+
+cancel_empty () {
+    _ep=$(cat "$EMPTY_PID" 2>/dev/null)
+    if [ -n "$_ep" ]; then
+        kill_tree "$_ep" 9
+        kill -9 "$_ep" 2>/dev/null
+    fi
+    rm -f "$EMPTY_PID"
+    _es=$(cat "$EMPTY_SEQ" 2>/dev/null)
+    case "$_es" in ''|*[!0-9]*) _es=0 ;; esac
+    echo $((_es + 1)) > "$EMPTY_SEQ"
+}
+
 start_watcher () {
-    alive "$WATCH_PID" && return 0
+    if alive "$WATCH_PID"; then
+        _cv=$(cat "$DIR/version" 2>/dev/null)
+        _rv=$(cat "$WATCH_VER" 2>/dev/null)
+        if [ -n "$_cv" ] && [ "$_cv" != "$_rv" ]; then
+            log "watcher version changed (${_rv:-unknown} -> $_cv): restarting"
+            stop_watcher
+        else
+            return 0
+        fi
+    fi
     log "starting the watcher"
     [ -n "$DRY_RUN" ] && return 0
     ( { fdclean; exec nohup sh "$0" watch; } >/dev/null 2>&1 </dev/null & )
@@ -451,16 +602,24 @@ start_watcher () {
 
 # (a stop request is only noticed when the command it is waiting for ends, so the watcher and its children are killed outright)
 stop_watcher () {
+    cancel_empty
     pid=$(cat "$WATCH_PID" 2>/dev/null)
     if [ -n "$pid" ]; then
-        pkill -9 -P "$pid" 2>/dev/null
+        kill_tree "$pid" 9
         kill -9 "$pid" 2>/dev/null
     fi
-    rm -f "$WATCH_PID"
+    rm -f "$WATCH_PID" "$WATCH_VER" "$EMPTY_PID" "$EMPTY_SEQ"
 }
 
 open_hearth () {
-    "$LUNA" -n 1 luna://com.webos.applicationManager/launch "{\"id\":\"$LAUNCHER_ID\",\"params\":{}}" 2>/dev/null
+    _ka=
+    if [ -s "$KEEP_FLAG" ]; then
+        case "$(lsend "$RUNNING_URI" '{}')" in
+            *"\"id\":\"$LAUNCHER_ID\""*|*"\"id\": \"$LAUNCHER_ID\""*) ;;
+            *) _ka=',"keepAlive":true' ;;
+        esac
+    fi
+    "$LUNA" -n 1 luna://com.webos.applicationManager/launch "{\"id\":\"$LAUNCHER_ID\",\"params\":{}$_ka}" 2>/dev/null
 }
 
 is_launcher_report () {
@@ -498,10 +657,11 @@ tv_active () {
 app_opening () {
     [ -f "$OPENING_FLAG" ] || return 1
     _ao_now=$(cut -d. -f1 "$UPTIME_FILE" 2>/dev/null)
+    case "$_ao_now" in ''|*[!0-9]*) _ao_now=0 ;; esac
     read -r _ao_t 2>/dev/null < "$OPENING_FLAG" || return 1
     _ao_ts=${_ao_t%%:*}
-    case "$_ao_ts" in ''|*[!0-9]*) return 1 ;; esac
-    _ao_age=$(( ${_ao_now:-0} - _ao_ts ))
+    case "$_ao_ts" in ''|*[!0-9]*) rm -f "$OPENING_FLAG" 2>/dev/null; return 1 ;; esac
+    _ao_age=$(( _ao_now - _ao_ts ))
     if [ "$_ao_age" -ge 0 ] && [ "$_ao_age" -le "$OPENING_WINDOW" ]; then
         _ao_app=${_ao_t#*:}
         if [ "$_ao_age" -gt 4 ] && [ -n "$_ao_app" ] && [ "$_ao_app" != "$_ao_t" ]; then
@@ -544,6 +704,25 @@ recover_front () {
     if [ -z "$DRY_RUN" ]; then ( { fdclean; exec nohup sh "$0" verify; } >/dev/null 2>&1 </dev/null & ); fi
 }
 
+empty_delayed () {
+    _ed_seq="$1"
+    $NAP "$EMPTY_DELAY_S"
+    [ "$(cat "$EMPTY_SEQ" 2>/dev/null)" = "$_ed_seq" ] || exit 0
+    recheck=$(lsend "$FRONT_URI" '{}' | tr -d '\n')
+    case "$recheck" in
+        *'"appId"'*) is_home_report "$recheck" || is_empty_report "$recheck" || { [ "$(cat "$EMPTY_SEQ" 2>/dev/null)" = "$_ed_seq" ] && rm -f "$EMPTY_PID"; exit 0; } ;;
+    esac
+    app_opening && { [ "$(cat "$EMPTY_SEQ" 2>/dev/null)" = "$_ed_seq" ] && rm -f "$EMPTY_PID"; exit 0; }
+    tv_active || { [ "$(cat "$EMPTY_SEQ" 2>/dev/null)" = "$_ed_seq" ] && rm -f "$EMPTY_PID"; exit 0; }
+    [ "$(cat "$EMPTY_SEQ" 2>/dev/null)" = "$_ed_seq" ] || exit 0
+    rm -f "$EMPTY_PID"
+    [ -f "$LAUNCHER/appinfo.json" ] || { log "watch: Hearth is not installed: switching the takeover off"; ( sh "$0" off >/dev/null 2>&1 & ); exit 0; }
+    touch "$MARK"
+    open_hearth >/dev/null
+    log "watch: foreground is empty: asked for Hearth"
+    if is_mounted && [ -z "$DRY_RUN" ]; then ( { fdclean; exec nohup sh "$0" verify; } >/dev/null 2>&1 </dev/null & ); fi
+}
+
 # One report from the TV about the app in front. The launch comes first, so the hand-over is as quick as it can be.
 home_seen=0
 last_open=0
@@ -553,19 +732,35 @@ watch_report () {
         *) return ;;                                   # not a report about the app in front
     esac
     if is_home_report "$1"; then
+        cancel_empty
         kind=home
     elif is_empty_report "$1"; then
-        app_opening && { home_seen=0; return; }
+        app_opening && { cancel_empty; home_seen=0; return; }
         kind=empty
     else
+        cancel_empty
         home_seen=0
         return
     fi
     now="${FAKE_NOW:-$(date +%s)}"
+    case "$now" in ''|*[!0-9]*) now=0 ;; esac
     # a repeat report while it is still in front: not again at once, but retry if stuck past RETRY_HOME_S
     if [ "$home_seen" = 1 ] && [ $((now - last_open)) -lt "$RETRY_HOME_S" ]; then return; fi
     if [ "$kind" = empty ]; then
-        [ "${EMPTY_DELAY_S:-0}" -gt 0 ] 2>/dev/null && $NAP "$EMPTY_DELAY_S"
+        if is_positive_delay "${EMPTY_DELAY_S:-0}"; then
+            _ep_cur=$(cat "$EMPTY_PID" 2>/dev/null)
+            case "$_ep_cur" in ''|*[!0-9]*) _ep_cur= ;; esac
+            if [ -n "$_ep_cur" ] && kill -0 "$_ep_cur" 2>/dev/null; then
+                return
+            fi
+            cancel_empty
+            _es_cur=$(cat "$EMPTY_SEQ" 2>/dev/null)
+            ( fdclean; empty_delayed "$_es_cur" ) </dev/null >/dev/null 2>&1 &
+            _ep_new=$!
+            [ "$(cat "$EMPTY_SEQ" 2>/dev/null)" = "$_es_cur" ] && echo "$_ep_new" > "$EMPTY_PID"
+            return
+        fi
+        cancel_empty
         recheck=$(lsend "$FRONT_URI" '{}' | tr -d '\n')
         case "$recheck" in
             *'"appId"'*) is_home_report "$recheck" || is_empty_report "$recheck" || { home_seen=0; return; } ;;
@@ -609,7 +804,7 @@ check_loop () {
                             open_hearth >/dev/null
                             is_mounted && ( { fdclean; exec nohup sh "$0" verify; } >/dev/null 2>&1 </dev/null & )
                         }
-                        pkill -P "$_wp" -f 'getForegroundAppInfo' 2>/dev/null
+                        kill_tree "$_wp" 9 getForegroundAppInfo
                         _misses=0
                     fi
                 else
@@ -624,8 +819,9 @@ check_loop () {
 cmd_watch () {
     if alive "$WATCH_PID" && [ "$other" != "$$" ]; then exit 0; fi
     echo "$$" > "$WATCH_PID"
+    cat "$DIR/version" 2>/dev/null > "$WATCH_VER"
     CHECK_PID=""
-    trap '[ -n "$CHECK_PID" ] && kill "$CHECK_PID" 2>/dev/null; pkill -P $$ 2>/dev/null; rm -f "$WATCH_PID"; exit 0' TERM INT
+    trap 'cancel_empty; [ -n "$CHECK_PID" ] && { kill_tree "$CHECK_PID" 9; kill "$CHECK_PID" 2>/dev/null; }; kill_tree "$$" 9; rm -f "$WATCH_PID" "$WATCH_VER" "$EMPTY_PID" "$EMPTY_SEQ"; exit 0' TERM INT
     log "watcher started (pid $$, $(fdnote))"
     if [ -z "$DRY_RUN" ]; then
         check_loop "$$" </dev/null >/dev/null 2>&1 &
@@ -634,9 +830,12 @@ cmd_watch () {
     quick=0
     while [ -f "$FLAG" ]; do
         started=$(date +%s)
+        case "$started" in ''|*[!0-9]*) started=0 ;; esac
         "$LUNA" -i "$FRONT_URI" '{"subscribe":true}' 2>/dev/null | while IFS= read -r report; do watch_report "$report"; done
         [ -n "$DRY_RUN" ] && break
-        if [ $(( $(date +%s) - started )) -lt 5 ]; then quick=$((quick + 1)); else quick=0; fi
+        _now_end=$(date +%s)
+        case "$_now_end" in ''|*[!0-9]*) _now_end=0 ;; esac
+        if [ $(( _now_end - started )) -lt 5 ]; then quick=$((quick + 1)); else quick=0; fi
         if [ "$quick" -ge 2 ]; then
             log "watch: the subscription keeps ending: asking once a second instead"
             while [ -f "$FLAG" ]; do
@@ -646,9 +845,10 @@ cmd_watch () {
         fi
         sleep 1
     done
-    [ -n "$CHECK_PID" ] && kill "$CHECK_PID" 2>/dev/null
+    cancel_empty
+    [ -n "$CHECK_PID" ] && { kill_tree "$CHECK_PID" 9; kill "$CHECK_PID" 2>/dev/null; }
     log "watcher stopped"
-    rm -f "$WATCH_PID"
+    rm -f "$WATCH_PID" "$WATCH_VER" "$EMPTY_PID" "$EMPTY_SEQ"
 }
 
 # After Hearth was asked for: has it shown itself? It must touch the alive file after the mark, as under the release helper:
@@ -665,10 +865,46 @@ cmd_verify () {
         $NAP 6
         if [ -f "$ALIVE" ] && [ "$ALIVE" -nt "$MARK" ]; then rm -f "$VERIFY_PID"; exit 0; fi   # Hearth has shown itself
         front=$(lsend "$FRONT_URI" '{}')
-        if ! is_home_report "$front" && ! is_launcher_report "$front"; then rm -f "$VERIFY_PID"; exit 0; fi   # another app is in front
+        case "$front" in
+            *'"appId"'*)
+                if is_empty_report "$front"; then
+                    if app_opening || ! tv_active; then rm -f "$VERIFY_PID"; exit 0; fi
+                    st=$(sam_type)
+                    if [ "$st" != web ]; then
+                        where="SAM reports ${st:-unknown}, not the stand-in"
+                    else
+                        where="an empty screen"
+                    fi
+                elif is_home_report "$front"; then
+                    st=$(sam_type)
+                    if [ "$st" != web ]; then
+                        where="SAM reports ${st:-unknown}, not the stand-in"
+                    else
+                        where="the stand-in"
+                    fi
+                elif is_launcher_report "$front"; then
+                    st=$(sam_type)
+                    if [ "$st" != web ]; then
+                        where="SAM reports ${st:-unknown}, not the stand-in"
+                    else
+                        where="Hearth, reported in front"
+                    fi
+                else
+                    rm -f "$VERIFY_PID"; exit 0   # another app is in front
+                fi
+                ;;
+            *)
+                if app_opening || ! tv_active; then rm -f "$VERIFY_PID"; exit 0; fi
+                st=$(sam_type)
+                if [ "$st" != web ]; then
+                    where="SAM reports ${st:-unknown}, not the stand-in"
+                else
+                    where="SAM did not answer"
+                fi
+                ;;
+        esac
         [ "$n" -eq 6 ] && break
         n=$((n + 1))
-        if is_home_report "$front"; then where="the stand-in"; else where="Hearth, reported in front"; fi
         log "verify: Hearth has not shown itself ($where is in front): asking again ($n of 6)"
         if [ "$n" -eq 3 ]; then
             log "verify: closing Hearth so it starts afresh"
@@ -711,15 +947,35 @@ cmd_off () {
     keep_log
     stop_guard
     stop_watcher
-    rm -f "$FLAG" "$LINK"
+    rm -f "$FLAG" "$LINK" "$EMPTY_PID" "$EMPTY_SEQ"
+    _got_lock=0
+    trap 'if [ "$_got_lock" = 1 ]; then unlock; fi' EXIT
+    trap 'if [ "$_got_lock" = 1 ]; then unlock; fi; exit 143' TERM INT
     if lock; then
-        if is_mounted; then put_back; fi
-        unlock
+        _got_lock=1
     else
         log "off: another run holds the lock; waiting"
-        $NAP 5
-        if is_mounted; then put_back; fi
+        _lw=0
+        while [ "$_lw" -lt 10 ]; do
+            $NAP 1
+            if lock; then _got_lock=1; break; fi
+            _lw=$((_lw + 1))
+        done
     fi
+    if [ "$_got_lock" = 1 ]; then
+        if is_mounted; then put_back; fi
+        rm -f "$METHOD"
+        unlock
+        _got_lock=0
+    else
+        log "off: could not acquire lock after waiting; leaving mount state untouched"
+        trap - EXIT TERM INT
+        if is_mounted; then
+            echo still-mounted
+            return 5
+        fi
+    fi
+    trap - EXIT TERM INT
     list_restore
     echo removed
 }
@@ -735,8 +991,11 @@ cmd_stock () {
     stop_watcher
     if is_mounted; then
         lock || { echo busy; return 5; }
+        trap 'unlock' EXIT
+        trap 'unlock; exit 143' TERM INT
         put_back
         unlock
+        trap - EXIT TERM INT
     fi
     if [ -z "$DRY_RUN" ]; then ( { fdclean; exec nohup sh "$0" guard; } >/dev/null 2>&1 </dev/null & ); fi
     echo stock
@@ -773,8 +1032,9 @@ cmd_apply () {
     start_watcher
     if [ -L "$LINK" ] && ! is_mounted; then
         up=$(cut -d. -f1 "$UPTIME_FILE" 2>/dev/null)
+        case "$up" in ''|*[!0-9]*) up=999 ;; esac
         # the start-up hook is about to put the stand-in in place; leave $LOCK and any sam rescan to it early in a boot
-        if [ "${up:-999}" -lt 120 ]; then echo busy; return 0; fi
+        if [ "$up" -lt 120 ]; then echo busy; return 0; fi
     fi
     take
 }

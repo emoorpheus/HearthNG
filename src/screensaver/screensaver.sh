@@ -331,7 +331,7 @@ in_saver () { case "$1" in *[Ss]creen*[Ss]aver*) return 0 ;; *) return 1 ;; esac
 
 # #48 probe (log only): the app in front when the TV enters the saver (one luna-send, only on that change)
 foreground_app () {
-    "$LUNA" -n 1 luna://com.webos.service.applicationmanager/getForegroundAppInfo '{}' 2>/dev/null | tr -d '\n' | sed -n 's/.*"appId"[^"]*"\([^"]*\)".*/\1/p' | head -n 1
+    "$LUNA" -n 1 luna://com.webos.applicationManager/getForegroundAppInfo '{}' 2>/dev/null | tr -d '\n' | sed -n 's/.*"appId"[^"]*"\([^"]*\)".*/\1/p' | head -n 1
 }
 
 power_off_now () {

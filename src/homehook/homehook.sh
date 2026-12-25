@@ -174,7 +174,10 @@ boot_job () {
             f="/tmp/hearth-hooked-$name-$pid"
             if [ -f "$f" ]; then
                 # injected: if its log shows no start after 10 s, one more try
-                if [ ! -f "$f.retry" ] && [ $((now - $(cat "$f" 2>/dev/null || echo "$now"))) -gt 10 ] && ! grep -q 'InputHook initialized' "/tmp/lginput-hook-$name.log" 2>/dev/null; then
+                _ft=$(cat "$f" 2>/dev/null)
+                case "$_ft" in ''|*[!0-9]*) _ft="$now" ;; esac
+                case "$now" in ''|*[!0-9]*) now=0 ;; esac
+                if [ ! -f "$f.retry" ] && [ $((now - _ft)) -gt 10 ] && ! grep -q 'InputHook initialized' "/tmp/lginput-hook-$name.log" 2>/dev/null; then
                     : > "$f.retry"; inject_one "$name" "$pid"; log "boot: $name did not start, trying again"
                 fi
                 continue

@@ -163,4 +163,38 @@ echo '{"KeepOnLaunchEx":["x.y"]}' > "$S/etc/mm/memchute.json"; echo '{}' > "$S/a
 mkdir -p "$DIR"; echo on > "$DIR/on"; rm -f "$S/mounted_src"
 sh "$SH" run >/dev/null 2>&1 </dev/null; sleep 1
 [ ! -f "$S/mounted_src" ] && has "$S/log" "no LG Home entry" || fail "unknown list was changed"; ok "unknown list format: nothing changed"
+
+# ---- Wave 1 P0 regressions ----
+[ "$(grep -c 'pkill.*-P' "$SH")" = 0 ] || fail "keepready.sh still uses pkill -P"; ok "no pkill -P in keepready.sh"
+
+# whitespace-tolerant JSON matching in relaunch_hearth and check_job
+restore_list; echo on > "$DIR/relaunch"; rm -f "$S/launches"
+echo '{ "returnValue" : true , "running" : [ { "id" : "com.hearthng.launcher" , "pid" : "9" } ] }' > "$S/running"
+echo '{ "returnValue" : true , "appId" : "com.webos.app.home" }' > "$S/front"
+sh "$SH" run >/dev/null 2>&1 </dev/null; sleep 1
+[ ! -f "$S/launches" ] && has "$S/log" "relaunch: not needed" || fail "spaced JSON running not recognized in relaunch"; ok "whitespace-tolerant JSON id match in relaunch"
+
+restore_list; rm -f "$S/launches"
+echo '{ "returnValue" : true , "running" : [ { "id" : "com.webos.app.hdmi1" , "pid" : "1" } ] }' > "$S/running"
+echo '{ "returnValue" : true , "appId" : "com.hearthng.launcher" }' > "$S/front"
+sh "$SH" run >/dev/null 2>&1 </dev/null; sleep 1
+has "$S/log" "front: Hearth" || fail "spaced JSON appId not recognized"; ok "whitespace-tolerant JSON appId match"
+
+# unmount bind-mount cleanly when restart_mem fails
+restore_list; rm -f "$S/umounted"; touch "$S/no_unit"
+sh "$SH" run >/dev/null 2>&1 </dev/null; sleep 1
+state_is no-service && has "$S/umounted" "memchute.json" && [ ! -e "$DIR/mem-target" ] || fail "no-service did not unmount cleanly"; ok "no-service unmounts bind-mount and clears mem-target"
+
+restore_list; rm -f "$S/umounted"; touch "$S/inactive"
+sh "$SH" run >/dev/null 2>&1 </dev/null; sleep 1
+state_is restart-failed && has "$S/umounted" "memchute.json" && [ ! -e "$DIR/mem-target" ] || fail "restart-failed did not unmount cleanly"; ok "restart-failed unmounts bind-mount and clears mem-target"
+
+# bounded log rotation
+awk 'BEGIN { for (i = 1; i <= 1500; i++) printf "line %04d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", i }' > "$S/log"
+sh "$SH" apply on >/dev/null 2>&1; sleep 1
+lsz=$(wc -c < "$S/log" | tr -d ' ')
+llines=$(wc -l < "$S/log" | tr -d ' ')
+[ "$lsz" -lt 65536 ] && [ "$llines" -le 205 ] || fail "log not rotated (sz=$lsz lines=$llines)"; ok "bounded log rotation in keepready.sh"
+sh "$SH" apply off >/dev/null 2>&1
+
 echo "all ok"

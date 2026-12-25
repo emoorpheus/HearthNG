@@ -64,6 +64,8 @@ export NOW_CMD="$T/now"
 echo "Screen Saver" > "$T/state/power"; rm -f "$T/state/clock"; : > "$T/lunalog"
 DRY_RUN=1 WATCH_LOOPS=8 run apply >/dev/null
 check "power off: 30 s of screen saver switches the TV off, once" "$(grep -c 'powerOff' "$T/lunalog")" 1
+check "saver start queries com.webos.applicationManager/getForegroundAppInfo" "$(grep -c 'luna://com.webos.applicationManager/getForegroundAppInfo' "$T/lunalog")" 1
+check "no wrong com.webos.service.applicationmanager URI" "$(grep -c 'com.webos.service.applicationmanager' "$T/lunalog")" 0
 check "the raw power state is logged" "$(grep -c "power state: 'Screen Saver'" "$T/log" | sed 's/^[1-9][0-9]*$/yes/')" yes
 echo "Active" > "$T/state/power"; rm -f "$T/state/clock"; : > "$T/lunalog"
 DRY_RUN=1 WATCH_LOOPS=8 run apply >/dev/null

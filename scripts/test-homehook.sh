@@ -208,5 +208,75 @@ check "stop.sh resume: the file is removed and apply.sh is run" "$(DRY_RUN=1 APP
 check "stop.sh resume: no emergency exit file" "$([ -f "$T/hook/stopped" ] && echo yes || echo no)" "no"
 check "stop.sh with an unknown word: usage" "$(stopsh nonsense | cut -c1-6)" "usage:"
 
+# ---- Wave 1 P0 regressions ----
+check "watch.sh has no pkill -P" "$(grep -c 'pkill.*-P' "$S/watch.sh")" "0"
+check "watch.sh aligns VERIFY_TRIES default to 18" "$(grep -c 'VERIFY_TRIES="${VERIFY_TRIES:-18}"' "$S/watch.sh")" "1"
+check "watch.sh does not unconditionally remove OPENING_FLAG on start" "$(grep -c 'rm -f .*VLOCK.*OPENING_FLAG' "$S/watch.sh")" "0"
+
+# last_user_app persisted in /tmp state file so subshells share it
+rm -f "$T/last-user"
+cat > "$T/luna_user.sh" <<'LUNA'
+#!/bin/sh
+case "$*" in
+  *getForegroundAppInfo*) echo '{"returnValue":true,"appId":""}' ;;
+  *getPowerState*) echo '{"returnValue":true,"state":"Active"}' ;;
+  *applicationManager/running*) echo '{"returnValue":true,"running":[{"id":"youtube.leanback.v4","processid":"2001"}]}' ;;
+  *launch*) printf '%s\n' "$*" >> "$LAUNCH_LOG" ;;
+esac
+LUNA
+chmod +x "$T/luna_user.sh"
+fresh
+echo "$APP_REPORT" | LAST_USER_APP_FILE="$T/last-user" watch
+check "last_user_app persisted to state file" "$(cat "$T/last-user" 2>/dev/null)" "youtube.leanback.v4"
+fresh
+echo "$EMPTY_REPORT" | LUNA_SEND="$T/luna_user.sh" LAST_USER_APP_FILE="$T/last-user" EMPTY_AS_HOME=1 \
+    env NO_VERIFY=1 WATCH_STDIN=1 LAUNCH_LOG="$T/launches" ALLOW="$T/allow" MARK="$T/mark" VLOCK="$T/vlock" \
+    LAUNCHER="$T/launcher" LOG="$T/log" PIDFILE="$T/pid" STANDBY_FLAG="$T/standby" STANDBY_REF="$T/standby-ref" \
+    KEEP_FLAG="$T/keep" TAKEOVER_FLAG="$T/no-takeover" UPTIME_FILE="$T/uptime" STOPPED="$T/hook/stopped" HOME_PROC="$NOPROC" NAP=true sh "$S/watch.sh"
+check "empty foreground ignored when persisted last_user_app is running" "$(launches)" "0"
+
+# numeric validation on corrupt files (no stderr arithmetic errors)
+fresh
+echo "abc:foo" > "$T/opening"; echo "notanumber" > "$T/allow"; echo "oops" > "$T/vlock"; echo "bad" > "$T/handling"
+err=$(printf '%s\n%s\n' "$EMPTY_REPORT" "$APP_REPORT" | OPENING_FLAG="$T/opening" VLOCK="$T/vlock" HANDLING="$T/handling" watch 2>&1)
+check "watch.sh handles corrupt numeric files without arithmetic errors" "$(printf '%s' "$err" | grep -ciE 'arithmetic|syntax error|bad number|integer expression' || true)" "0"
+check "corrupt OPENING_FLAG is removed" "$([ -e "$T/opening" ] && echo kept || echo gone)" "gone"
+echo "bogus" > "$T/restarts"; rm -f "$T/pid"
+cp "$S/apply.sh" "$T/hook/apply.sh"
+gerr=$(DRY_RUN=1 MAX_LOOPS=2 CONFIRM=1 NAP=true HOOK="$T/hook" LAUNCHER="$T/launcher" PIDFILE="$T/pid" GUARD_PIDFILE="$T/gpid" RESTARTS="$T/restarts" STOPPED="$T/hook/stopped" LOG="$T/log" UPTIME_FILE="$T/uptime" LUNA_SEND="$T/quiet.sh" HOME_PROC="$NOPROC" sh "$S/guard.sh" 2>&1)
+check "guard.sh handles corrupt RESTARTS without arithmetic errors" "$(printf '%s' "$gerr" | grep -ciE 'arithmetic|syntax error|bad number|integer expression' || true)" "0"
+rm -f "$T/gpid" "$T/restarts"
+check "homehook.sh guards numeric timestamp read from file" "$(grep -c 'cat "\$f" 2>/dev/null || echo "\$now"' "$S/homehook.sh")" "0"
+
+# log rotation in watch.sh and guard.sh
+awk 'BEGIN { for (i = 1; i <= 1500; i++) printf "line %04d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", i }' > "$T/log"
+echo "$HOME_REPORT" | watch >/dev/null 2>&1
+sz=$(wc -c < "$T/log" | tr -d ' ')
+lines=$(wc -l < "$T/log" | tr -d ' ')
+check "watch.sh rotates oversized log below 65536 bytes" "$([ "$sz" -lt 65536 ] && [ "$lines" -le 205 ] && echo ok || echo "sz=$sz lines=$lines")" "ok"
+
+awk 'BEGIN { for (i = 1; i <= 1500; i++) printf "line %04d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", i }' > "$T/log"
+guard >/dev/null 2>&1
+gsz=$(wc -c < "$T/log" | tr -d ' ')
+glines=$(wc -l < "$T/log" | tr -d ' ')
+check "guard.sh rotates oversized log below 65536 bytes" "$([ "$gsz" -lt 65536 ] && [ "$glines" -le 205 ] && echo ok || echo "sz=$gsz lines=$glines")" "ok"
+
+# fresh OPENING_FLAG preserved across watcher restart
+echo "1230:com.netflix.app" > "$T/opening"
+cat > "$T/hold.sh" <<'H'
+#!/bin/sh
+sleep 10
+H
+chmod +x "$T/hold.sh"
+rm -f "$T/pid"
+LUNA_SEND="$T/hold.sh" PIDFILE="$T/pid" LOG="$T/log" LAUNCHER="$T/launcher" ALLOW="$T/allow" STOPPED="$T/hook/stopped" \
+    UPTIME_FILE="$T/uptime" OPENING_FLAG="$T/opening" LAST_USER_APP_FILE="$T/last-user" HOME_APP_DIR="$T/hook" HOME_PROC="$NOPROC" \
+    CHECK_EVERY=0 sh "$S/watch.sh" >/dev/null 2>&1 &
+wp=$!
+sleep 0.5
+kill -TERM "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+check "fresh OPENING_FLAG is preserved across watcher startup" "$([ -f "$T/opening" ] && echo kept || echo gone)" "kept"
+rm -f "$T/opening" "$T/pid"
+
 rm -rf "$T"
 exit $fail

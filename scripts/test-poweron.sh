@@ -70,5 +70,23 @@ reset
 check "run from the startup folder, it prints nothing" "$(guard)" ""
 check "and still notes what was loaded" "$(cat "$T/loaded")" "youtube.leanback.v4"
 
+# parent apps directory missing (storage not mounted yet): wait and exit safely without uninstalling
+reset
+check "missing parent apps dir: exits safely without uninstalling" "$(DIR="$T/dir" LINK="$T/init.d/45-launcher-poweron" OVERRIDE="$T/prefs/bootd.json" STOCK="$T/etc/bootd.json" LOADED="$T/loaded" APPS_DIR="$T/missing-apps" LAUNCHER="$T/missing-apps/com.hearthng.launcher" BOOT_WAIT=0 LOG="$T/log" sh "$S/guard.sh" check)" "waiting: no apps dir"
+check "missing parent apps dir: override kept" "$(there "$T/prefs/bootd.json")" "yes"
+check "missing parent apps dir: link kept" "$(there "$T/init.d/45-launcher-poweron")" "yes"
+check "missing parent apps dir: dir kept" "$(there "$T/dir")" "yes"
+
+# parent apps directory appears during wait and contains Hearth: stays in place
+reset
+cat > "$T/mount_nap" <<M
+#!/bin/sh
+mkdir -p "$T/delayed-apps/com.hearthng.launcher"
+echo '{}' > "$T/delayed-apps/com.hearthng.launcher/appinfo.json"
+M
+chmod +x "$T/mount_nap"
+check "delayed apps dir with Hearth: stays in place" "$(DIR="$T/dir" LINK="$T/init.d/45-launcher-poweron" OVERRIDE="$T/prefs/bootd.json" STOCK="$T/etc/bootd.json" LOADED="$T/loaded" APPS_DIR="$T/delayed-apps" LAUNCHER="$T/delayed-apps/com.hearthng.launcher" BOOT_WAIT=2 NAP="$T/mount_nap" LOG="$T/log" sh "$S/guard.sh" check)" "in place: youtube.leanback.v4"
+check "delayed apps dir: override kept" "$(there "$T/prefs/bootd.json")" "yes"
+
 rm -rf "$T"
 exit $fail

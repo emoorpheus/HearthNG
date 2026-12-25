@@ -25,6 +25,11 @@ MOUNTS="${MOUNTS:-/proc/mounts}"
 LOG="${LOG:-/tmp/hearth-netfolder.log}"
 
 log () { echo "$(date '+%H:%M:%S') $*" >> "$LOG" 2>/dev/null; }
+is_clean () {
+	_orig=$(printf '%s' "$1" | wc -c | tr -d ' \t\r\n')
+	_filt=$(printf '%s' "$1" | LC_ALL=C tr -d '\001-\037\177' | wc -c | tr -d ' \t\r\n')
+	[ "$_orig" = "$_filt" ]
+}
 
 conf () { sed -n "s/^$1=//p" "$NETCONF" 2>/dev/null | head -n 1; }
 net_mounted () { awk -v m="$NETMNT" '$2 == m {f = 1} END {exit !f}' "$MOUNTS" 2>/dev/null; }
@@ -48,26 +53,53 @@ net_mount () {
 		net_mounted && { echo "result=other the old connection did not close"; return 1; }
 	fi
 	host=$(conf host); share=$(conf share)
-	user=$(conf user | base64 -d 2>/dev/null); pass=$(conf pass | base64 -d 2>/dev/null)
+	user=$(conf user | base64 -d 2>/dev/null; printf x); user=${user%x}
+	pass=$(conf pass | base64 -d 2>/dev/null; printf x); pass=${pass%x}
+	is_clean "$host" || { echo result=badhost; return 1; }
+	is_clean "$share" || { echo result=badshare; return 1; }
+	is_clean "$user" || { echo result=baduser; return 1; }
+	is_clean "$pass" || { echo result=badpass; return 1; }
 	ip=$(resolve "$host"); [ -n "$ip" ] || { log "cannot find the address"; echo result=host; return 1; }
 	mkdir -p "$NETMNT"
-	# the ways to log in, one per line: the user's name (a comma in it or in the password is doubled), or as a guest in
-	# the two ways servers take one
-	if [ -n "$user" ]; then
-		creds="username=$(printf %s "$user" | sed 's/,/,,/g'),password=$(printf %s "$pass" | sed 's/,/,,/g')"
-	else
-		creds="username=guest,password=
-sec=none"
-	fi
 	# The reason comes from mount's own message: "Permission denied": login refused; "does not exist" / "No such file":
 	# no such shared folder; "not supported": try an older SMB version; "Host is down", "No route", "timed out",
 	# "refused": no answer.
-	denied=0; reason=""; detail=""
-	while IFS= read -r cred; do
+	denied=0; reason=""; detail=""; credfile=""
+	trap 'rm -f "$credfile"' EXIT INT TERM
+	if [ -n "$user" ]; then modes="cred"; else modes="guest anon"; fi
+	use_credfile=0
+	if command -v mount.cifs >/dev/null 2>&1 || [ -x /sbin/mount.cifs ]; then use_credfile=1; fi
+	for mode in $modes; do
+		if [ "$mode" = anon ]; then
+			opt_cred="sec=none"
+		elif [ "$use_credfile" = 1 ]; then
+			credfile=$(umask 077; mktemp /tmp/hearth-netcred.XXXXXX 2>/dev/null)
+			if [ -z "$credfile" ]; then
+				credfile="/tmp/hearth-netcred.$$"
+				if [ -L "$credfile" ]; then echo "result=other unsafe credentials path"; trap - EXIT INT TERM; return 1; fi
+				(umask 077; : > "$credfile") || { echo "result=other could not create credentials file"; trap - EXIT INT TERM; return 1; }
+			fi
+			chmod 600 "$credfile" 2>/dev/null
+			if [ "$mode" = guest ]; then
+				printf 'username=guest\npassword=\n' > "$credfile"
+			else
+				printf 'username=%s\npassword=%s\n' "$user" "$pass" > "$credfile"
+			fi
+			opt_cred="credentials=$credfile"
+		elif [ "$mode" = guest ]; then
+			opt_cred="username=guest,password="
+		else
+			# Bare BusyBox mount -t cifs has no mount.cifs helper to parse credentials=<file>.
+			# Escape commas (,,) as expected by the kernel CIFS option parser.
+			esc_user=$(printf '%s' "$user" | sed 's/,/,,/g')
+			esc_pass=$(printf '%s' "$pass" | sed 's/,/,,/g')
+			opt_cred="username=$esc_user,password=$esc_pass"
+		fi
 		for v in 3.0 2.1 2.0 1.0; do
-			err=$(mount -t cifs "//$ip/$share" "$NETMNT" -o "$cred,ip=$ip,vers=$v,ro,uid=0,gid=0,file_mode=0644,dir_mode=0755,noperm" 2>&1)
+			err=$(mount -t cifs "//$ip/$share" "$NETMNT" -o "$opt_cred,ip=$ip,vers=$v,ro,uid=0,gid=0,file_mode=0644,dir_mode=0755,noperm" 2>&1)
 			if net_mounted; then
-				if answers; then log "connected (SMB $v)"; echo result=ok; return 0; fi
+				rm -f "$credfile"; credfile=""
+				if answers; then trap - EXIT INT TERM; log "connected (SMB $v)"; echo result=ok; return 0; fi
 				unmount
 				detail="the shared folder cannot be read"
 				break
@@ -80,9 +112,10 @@ sec=none"
 				*) detail="${err##*: }" ;;
 			esac
 		done
-	done <<EOT
-$creds
-EOT
+		rm -f "$credfile"; credfile=""
+	done
+	rm -f "$credfile"; credfile=""
+	trap - EXIT INT TERM
 	if [ -z "$reason" ] && [ "$denied" = 1 ]; then
 		if [ -n "$user" ]; then reason=login; else reason=guest; fi
 	fi
@@ -93,6 +126,10 @@ EOT
 
 cmd_set () {
 	host="$1"; share="$2"; user="$3"; pass="$4"
+	is_clean "$host" || { echo result=badhost; return 0; }
+	is_clean "$share" || { echo result=badshare; return 0; }
+	is_clean "$user" || { echo result=baduser; return 0; }
+	is_clean "$pass" || { echo result=badpass; return 0; }
 	case "$host" in ''|*[!A-Za-z0-9.-]*) echo result=badhost; return 0 ;; esac
 	case "$share" in ''|*[!A-Za-z0-9._\$/\ -]*) echo result=badshare; return 0 ;; esac
 	case "$user" in *[!A-Za-z0-9._@\\-]*) echo result=baduser; return 0 ;; esac

@@ -43,7 +43,57 @@ RUNNING_URI="luna://com.webos.applicationManager/running"
 HOME_ID="com.webos.app.home"
 LAUNCH_URI="luna://com.webos.applicationManager/launch"
 
-log () { { read _up _ < /proc/uptime; } 2>/dev/null; echo "$(date '+%H:%M:%S') up=${_up%%.*}s keep: $*" >> "$LOG"; }   # H: uptime without an extra process
+_log_n=0
+rotate_log () {
+    [ -f "$LOG" ] || return 0
+    _rl_sz=$(wc -c < "$LOG" 2>/dev/null | tr -d ' \t\r\n')
+    case "$_rl_sz" in ''|*[!0-9]*) return 0 ;; esac
+    if [ "$_rl_sz" -gt 65536 ]; then
+        tail -n 200 "$LOG" > "$LOG.tmp.$$" 2>/dev/null && mv -f "$LOG.tmp.$$" "$LOG" 2>/dev/null
+    fi
+}
+log () {
+    if [ "$_log_n" -eq 0 ] || [ "$_log_n" -ge 50 ]; then _log_n=0; rotate_log; fi
+    _log_n=$((_log_n + 1))
+    { read _up _ < /proc/uptime; } 2>/dev/null
+    echo "$(date '+%H:%M:%S') up=${_up%%.*}s keep: $*" >> "$LOG"
+}
+# BusyBox-safe iterative descendant listing and termination.
+list_children () {
+    _lc_p="$1"
+    if [ -r /proc/self/stat ]; then
+        for _lc_s in /proc/[0-9]*/stat; do
+            _lc_line=
+            { read -r _lc_line < "$_lc_s"; } 2>/dev/null || continue
+            _lc_rest=${_lc_line##*) }
+            set -- $_lc_rest
+            if [ "${2:-}" = "$_lc_p" ]; then
+                _lc_id=${_lc_s%/stat}
+                echo "${_lc_id##*/}"
+            fi
+        done
+    else
+        ps -o pid=,ppid= 2>/dev/null | awk -v p="$_lc_p" '$2 == p { print $1 }'
+    fi
+}
+kill_tree () {
+    _kt_root="$1"; _kt_sig="${2:-TERM}"
+    case "$_kt_root" in ''|*[!0-9]*) return 0 ;; esac
+    _kt_queue="$_kt_root"
+    _kt_all=""
+    while [ -n "$_kt_queue" ]; do
+        _kt_cur=${_kt_queue%% *}
+        if [ "$_kt_cur" = "$_kt_queue" ]; then _kt_queue=""; else _kt_queue=${_kt_queue#* }; fi
+        for _kt_c in $(list_children "$_kt_cur"); do
+            case " $_kt_root $_kt_all $_kt_queue " in *" $_kt_c "*) continue ;; esac
+            _kt_all="$_kt_c${_kt_all:+ $_kt_all}"
+            _kt_queue="${_kt_queue:+$_kt_queue }$_kt_c"
+        done
+    done
+    for _kt_c in $_kt_all; do
+        kill -"$_kt_sig" "$_kt_c" 2>/dev/null
+    done
+}
 # >>> fdclean (the same lines in every helper; checked by scripts/test-fdclean.sh) >>>
 # #54: a helper started through the Homebrew service inherits its sockets (fds 3 and up) and a stuck registration can follow.
 # fdclean closes every fd above 2 in the process that runs it (use it in the background part, before `exec`); a shell that
@@ -75,7 +125,11 @@ hearth_gone () {                         # Hearth is gone only when the apps fol
     [ -d "$APPS" ] && [ ! -f "$LAUNCHER/appinfo.json" ]
 }
 
-app_id_of () { printf '%s' "$1" | sed -n 's/.*"appId":"\([^"]*\)".*/\1/p' | head -n 1; }
+app_id_of () { printf '%s' "$1" | sed -n 's/.*"appId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1; }
+json_has_id () {
+    case "$(printf '%s' "$1" | tr -d ' \t\r\n')" in *"\"id\":\"$2\""*) return 0 ;; esac
+    return 1
+}
 
 # ----- the memory manager's keep list -----
 
@@ -122,7 +176,11 @@ restart_mem () {
 
 after_mount () {                         # the restart of the memory manager and the check that the live file still names Hearth
     f="$1"
-    restart_mem || return 1
+    if ! restart_mem; then
+        $UMOUNT_CMD "$f" 2>/dev/null || $UMOUNT_CMD -l "$f" 2>/dev/null
+        rm -f "$DIR/mem-target"
+        return 1
+    fi
     if grep -q "$LAUNCHER_ID" "$f" 2>/dev/null; then log "memory list: checked after the restart: the live file names Hearth"
     else rm -f "$DIR/mem-target"; log "memory list: checked after the restart: the live file does NOT name Hearth any more"; set_state lost; return 1; fi
 }
@@ -197,7 +255,7 @@ relaunch_hearth () {
     [ -f "$DIR/relaunch" ] || return 0
     $NAP 4
     running=$("$LUNA" -n 1 "$RUNNING_URI" '{}' 2>/dev/null | tr -d '\n')
-    case "$running" in *"\"id\":\"$LAUNCHER_ID\""*) log "relaunch: not needed, Hearth is in memory"; return 0 ;; esac
+    if json_has_id "$running" "$LAUNCHER_ID"; then log "relaunch: not needed, Hearth is in memory"; return 0; fi
     front=$("$LUNA" -n 1 "$FRONT_URI" '{}' 2>/dev/null)
     x=$(app_id_of "$front")
     case "$x" in
@@ -216,12 +274,10 @@ check_job () {
     x="$1"
     $NAP "$DELAY"
     front=$("$LUNA" -n 1 "$FRONT_URI" '{}' 2>/dev/null)
-    case "$front" in *"\"appId\":\"$LAUNCHER_ID\""*) log "check: Hearth is in front again"; return 0 ;; esac
+    if [ "$(app_id_of "$front")" = "$LAUNCHER_ID" ]; then log "check: Hearth is in front again"; return 0; fi
     running=$("$LUNA" -n 1 "$RUNNING_URI" '{}' 2>/dev/null | tr -d '\n')
-    case "$running" in
-        *"$LAUNCHER_ID"*) log "check: ${DELAY}s after $x came to the front: Hearth IS in memory"; return 0 ;;
-    esac
-    case "$running" in *'"returnValue":false'*|"") log "check: the TV did not list running apps"; return 0 ;; esac
+    if json_has_id "$running" "$LAUNCHER_ID"; then log "check: ${DELAY}s after $x came to the front: Hearth IS in memory"; return 0; fi
+    case "$(printf '%s' "$running" | tr -d ' \t\r\n')" in *'"returnValue":false'*|"") log "check: the TV did not list running apps"; return 0 ;; esac
     log "check: ${DELAY}s after $x came to the front: Hearth is NOT in memory"
     log_why
 }
@@ -246,7 +302,7 @@ watch_front () {
         if [ -n "$other" ] && [ "$other" != "$$" ] && kill -0 "$other" 2>/dev/null; then log "another watcher is already running (pid $other)"; return 0; fi
     fi
     echo $$ > "$PIDFILE"
-    trap 'pkill -P $$ 2>/dev/null; [ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE"; exit 0' TERM INT
+    trap 'kill_tree "$$" TERM; [ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE"; exit 0' TERM INT
     log "watcher started (pid $$)"
     quick=0
     while true; do
@@ -260,7 +316,7 @@ watch_front () {
 
 stop_watcher () {
     pid=$(cat "$PIDFILE" 2>/dev/null)
-    if [ -n "$pid" ]; then pkill -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; fi
+    if [ -n "$pid" ]; then kill_tree "$pid" 9; kill -9 "$pid" 2>/dev/null; fi
     [ -f "$CHECKPID" ] && kill "$(cat "$CHECKPID" 2>/dev/null)" 2>/dev/null
     rm -f "$PIDFILE" "$CHECKPID"
 }

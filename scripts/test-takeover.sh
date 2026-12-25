@@ -67,11 +67,12 @@ chmod +x "$T/mount" "$T/umount" "$T/kill" "$T/luna" "$T/systemctl" "$T/killall"
 run () {
     T="$T" DIR="$D" APP_DIR="$APP" LAUNCHER="$L" LINK="$T/init.d/47-launcher-takeover" LOG="$T/log" LOCK="$T/lock" \
     GUARD_PID="$T/guard.pid" PROC="$T/proc" MOUNTS="$T/mounts" LUNA_SEND="${LUNA_OVERRIDE:-$T/luna}" MOUNT_CMD="$T/mount" UMOUNT_CMD="$T/umount" \
-    WATCH_PID="$T/watch.pid" VERIFY_PID="$T/verify.pid" FAKE_NOW="$FAKE_NOW" ALIVE_FILE="$T/alive" MARK_FILE="$T/mark" KEEP_LOG="$T/keep.log" \
+    WATCH_PID="$T/watch.pid" WATCH_VER="$T/watch.ver" EMPTY_PID="$T/empty.pid" EMPTY_SEQ="$T/empty.seq" KEEP_FLAG="$T/keep" \
+    VERIFY_PID="$T/verify.pid" FAKE_NOW="$FAKE_NOW" ALIVE_FILE="$T/alive" MARK_FILE="$T/mark" KEEP_LOG="$T/keep.log" \
     KILL_CMD="$T/kill" KILL_LOG="$T/kills" BLOCK_SCHEMA="$T/schema" SYSTEMCTL="$T/systemctl" KILLALL="$T/killall" UPTIME_FILE="$T/uptime" NAP=true WAIT_SAM=3 DRY_RUN=1 sh "$D/takeover.sh" "$@"
 }
 echo 5000 > "$T/uptime"
-reset () { [ -f "$T/watch.pid" ] && kill -9 "$(cat "$T/watch.pid")" 2>/dev/null; rm -f "$T/watch.pid" "$T/verify.pid" "$T/fg_once" "$T/alive" "$T/mark" "$T/keep.log"; FAKE_NOW=; unset LUNA_OVERRIDE; : > "$T/mounts"; echo native > "$T/samtype"; echo 5000 > "$T/uptime"; rm -f "$T/restarts" "$T/schema" "$D/allow-restart" "$D/method" "$D/boot-attempt" "$T/kills" "$T/luna.log" "$T/log" "$D/enabled" "$T/init.d/47-launcher-takeover" "$T/lock" "$T/obey_nudge" "$T/obey_block" "$T/obey_scan" "$T/no_list" "$T/front"; }
+reset () { [ -f "$T/watch.pid" ] && kill -9 "$(cat "$T/watch.pid")" 2>/dev/null; [ -f "$T/empty.pid" ] && kill -9 "$(cat "$T/empty.pid")" 2>/dev/null; rm -rf "$T/lock.d"; rm -f "$T/watch.pid" "$T/watch.ver" "$T/empty.pid" "$T/empty.seq" "$T/keep" "$T/verify.pid" "$T/fg_once" "$T/alive" "$T/mark" "$T/keep.log"; FAKE_NOW=; unset LUNA_OVERRIDE; : > "$T/mounts"; echo native > "$T/samtype"; echo 5000 > "$T/uptime"; rm -f "$T/restarts" "$T/schema" "$D/allow-restart" "$D/method" "$D/version" "$D/boot-attempt" "$T/kills" "$T/luna.log" "$T/log" "$D/enabled" "$T/init.d/47-launcher-takeover" "$T/lock" "$T/obey_nudge" "$T/obey_block" "$T/obey_scan" "$T/no_list" "$T/front"; }
 mounted () { grep -q " $APP " "$T/mounts" && echo yes || echo no; }
 kills () { [ -f "$T/kills" ] && tr '\n' ' ' < "$T/kills" | sed 's/ $//' || echo none; }
 
@@ -459,6 +460,148 @@ no"
 : > "$D/enabled"
 check "apply when switched on but not in place (after a reboot): puts it in place" "$(run apply | tail -n 1; mounted)" "applied
 yes"
+
+# ---- Wave 1 P0 regressions ----
+check "takeover.sh has no pkill -P" "$(grep -c 'pkill.*-P' "$S/takeover.sh")" "0"
+
+# method caching: nudge, block, scan cached and tried first; stale cache falls back and updates; removed on off
+reset; touch "$T/obey_nudge"
+run on >/dev/null
+check "cache: nudge is cached in method" "$(cat "$D/method" 2>/dev/null)" "nudge"
+run off >/dev/null
+check "cache: method is removed on off (nudge)" "$([ -e "$D/method" ] && echo kept || echo gone)" "gone"
+
+reset; touch "$T/obey_block" "$T/obey_nudge" "$T/schema"
+echo block > "$D/method"
+check "cache: cached block applied" "$(run on | tail -n 1)" "applied"
+check "cache: cached block tried before nudge (no setConfigs)" "$(grep -c '^setConfigs' "$T/luna.log")" "0"
+check "cache: method remains block" "$(cat "$D/method" 2>/dev/null)" "block"
+
+reset; touch "$T/obey_scan" "$T/schema"
+echo block > "$D/method"
+check "cache: stale block falls back to scan" "$(run on | tail -n 1)" "applied"
+check "cache: method overwritten with scan" "$(cat "$D/method" 2>/dev/null)" "scan"
+
+# fast-path in take_inner: does not call stage() when already mounted, sam_type=web, and shim matches
+reset; touch "$T/obey_nudge"
+run on >/dev/null
+echo 'SENTINEL' >> "$D/stage/appinfo.json"
+check "fast-path: apply succeeds" "$(run apply | tail -n 1)" "applied"
+check "fast-path: stage was not rewritten" "$(grep -c 'SENTINEL' "$D/stage/appinfo.json")" "1"
+
+# atomic lock directory: live lock.d returns busy; stale lock.d cleaned up
+reset; touch "$T/obey_nudge"
+mkdir -p "$T/lock.d"; echo "$$" > "$T/lock.d/pid"
+check "atomic lock: live lock.d returns busy" "$(run on | tail -n 1)" "busy"
+rm -rf "$T/lock.d"
+mkdir -p "$T/lock.d"; echo "999999" > "$T/lock.d/pid"
+check "atomic lock: stale lock.d is cleaned up and succeeds" "$(run on | tail -n 1)" "applied"
+
+# watcher version change restarts running watcher
+reset; touch "$T/obey_nudge"
+run on >/dev/null
+sleep 60 & oldw=$!; echo "$oldw" > "$T/watch.pid"; echo 13 > "$T/watch.ver"; echo 14 > "$D/version"
+run apply >/dev/null
+sleep 0.2
+wst=$(awk '/^State:/{print $2}' "/proc/$oldw/status" 2>/dev/null || ps -o stat= -p "$oldw" 2>/dev/null | cut -c1)
+check "watcher restart on version change: old watcher stopped" "$([ -z "$wst" ] || [ "$wst" = Z ] && echo stopped || echo running)" "stopped"
+kill -9 "$oldw" 2>/dev/null
+
+# keepReady (KEEP_FLAG) honored in open_hearth
+reset; touch "$T/obey_nudge"; run on >/dev/null; : > "$T/luna.log"
+echo on > "$T/keep"
+printf '%s\n' '{"returnValue":true,"appId":"com.webos.app.home"}' > "$T/front"
+cat > "$T/luna_notrun" <<'M'
+#!/bin/sh
+case "$*" in
+  *applicationManager/running*) echo '{"returnValue":true,"running":[]}' ;;
+  *) exec "$T/luna" "$@" ;;
+esac
+M
+chmod +x "$T/luna_notrun"
+LUNA_OVERRIDE="$T/luna_notrun" FAKE_NOW=100 run watch >/dev/null 2>&1
+check "keepReady on and not running: launch includes keepAlive:true" "$(grep -c '"keepAlive":true' "$T/luna.log")" "1"
+: > "$T/luna.log"
+cat > "$T/luna_krun" <<'M'
+#!/bin/sh
+case "$*" in
+  *applicationManager/running*) echo '{"returnValue":true,"running":[{"id":"com.hearthng.launcher"}]}' ;;
+  *) exec "$T/luna" "$@" ;;
+esac
+M
+chmod +x "$T/luna_krun"
+LUNA_OVERRIDE="$T/luna_krun" FAKE_NOW=100 run watch >/dev/null 2>&1
+check "keepReady on and already running: plain params launch without keepAlive" "$(grep -c '"params":{}' "$T/luna.log") $(grep -c 'keepAlive' "$T/luna.log")" "1 0"
+
+# cmd_verify: empty foreground, unresponsive SAM, or sam_type != web triggers failsafe off instead of exiting 0
+reset; touch "$T/obey_nudge"; run on >/dev/null; : > "$T/luna.log"
+printf '%s\n' '{"returnValue":true,"appId":""}' > "$T/front"
+run verify >/dev/null 2>&1
+check "verify: empty foreground triggers failsafe off" "$(mounted; [ -e "$D/enabled" ] && echo flag || echo noflag)" "no
+noflag"
+
+reset; touch "$T/obey_nudge"; run on >/dev/null; : > "$T/luna.log"
+: > "$T/front"
+run verify >/dev/null 2>&1
+check "verify: unresponsive SAM (empty reply) triggers failsafe off" "$(mounted; [ -e "$D/enabled" ] && echo flag || echo noflag)" "no
+noflag"
+
+reset; touch "$T/obey_nudge"; run on >/dev/null; : > "$T/luna.log"
+printf '%s\n' '{"returnValue":true,"appId":"com.webos.app.hdmi1"}' > "$T/front"
+echo native > "$T/samtype"
+run verify >/dev/null 2>&1
+check "verify: another app in front (hdmi1) leaves takeover on even if sam_type != web" "$(mounted; [ -e "$D/enabled" ] && echo flag || echo noflag)" "yes
+flag"
+
+reset; touch "$T/obey_nudge"; run on >/dev/null; : > "$T/luna.log"
+printf '%s\n' '{"returnValue":true,"appId":"com.webos.app.home"}' > "$T/front"
+echo native > "$T/samtype"
+run verify >/dev/null 2>&1
+check "verify: home in front and sam_type != web triggers failsafe off" "$(mounted; [ -e "$D/enabled" ] && echo flag || echo noflag)" "no
+noflag"
+
+# non-blocking async empty-delay check: empty followed immediately by home opens immediately without sleeping EMPTY_DELAY_S
+reset; touch "$T/obey_nudge"; run on >/dev/null; : > "$T/luna.log"
+cat > "$T/luna_empty_home" <<'M'
+#!/bin/sh
+case "$*" in
+  *-i*getForegroundAppInfo*) printf '{"returnValue":true,"appId":""}\n{"returnValue":true,"appId":"com.webos.app.home"}\n' ;;
+  *getForegroundAppInfo*) echo '{"returnValue":true,"appId":"com.webos.app.home"}' ;;
+  *) exec "$T/luna" "$@" ;;
+esac
+M
+chmod +x "$T/luna_empty_home"
+t0=$(date +%s)
+T="$T" DIR="$D" APP_DIR="$APP" LAUNCHER="$L" LINK="$T/init.d/47-launcher-takeover" LOG="$T/log" LOCK="$T/lock" \
+GUARD_PID="$T/guard.pid" PROC="$T/proc" MOUNTS="$T/mounts" LUNA_SEND="$T/luna_empty_home" MOUNT_CMD="$T/mount" UMOUNT_CMD="$T/umount" \
+WATCH_PID="$T/watch.pid" WATCH_VER="$T/watch.ver" EMPTY_PID="$T/empty.pid" EMPTY_SEQ="$T/empty.seq" KEEP_FLAG="$T/keep" \
+VERIFY_PID="$T/verify.pid" FAKE_NOW=100 ALIVE_FILE="$T/alive" MARK_FILE="$T/mark" KEEP_LOG="$T/keep.log" \
+KILL_CMD="$T/kill" KILL_LOG="$T/kills" BLOCK_SCHEMA="$T/schema" SYSTEMCTL="$T/systemctl" KILLALL="$T/killall" UPTIME_FILE="$T/uptime" \
+EMPTY_DELAY_S=3 NAP=sleep WAIT_SAM=3 DRY_RUN=1 sh "$D/takeover.sh" watch >/dev/null 2>&1
+t1=$(date +%s)
+check "async empty: home after empty did not block 3s" "$([ $((t1 - t0)) -lt 2 ] && echo fast || echo "slow:$((t1 - t0))s")" "fast"
+check "async empty: Hearth launched once for home" "$(grep -c 'launch .*com.hearthng.launcher' "$T/luna.log")" "1"
+check "async empty: empty.pid cleaned after cancel" "$([ -e "$T/empty.pid" ] && echo left || echo gone)" "gone"
+
+# empty followed immediately by netflix cancels pending empty launch
+reset; touch "$T/obey_nudge"; run on >/dev/null; : > "$T/luna.log"
+cat > "$T/luna_empty_app" <<'M'
+#!/bin/sh
+case "$*" in
+  *-i*getForegroundAppInfo*) printf '{"returnValue":true,"appId":""}\n{"returnValue":true,"appId":"netflix"}\n' ;;
+  *getForegroundAppInfo*) echo '{"returnValue":true,"appId":""}' ;;
+  *) exec "$T/luna" "$@" ;;
+esac
+M
+chmod +x "$T/luna_empty_app"
+T="$T" DIR="$D" APP_DIR="$APP" LAUNCHER="$L" LINK="$T/init.d/47-launcher-takeover" LOG="$T/log" LOCK="$T/lock" \
+GUARD_PID="$T/guard.pid" PROC="$T/proc" MOUNTS="$T/mounts" LUNA_SEND="$T/luna_empty_app" MOUNT_CMD="$T/mount" UMOUNT_CMD="$T/umount" \
+WATCH_PID="$T/watch.pid" WATCH_VER="$T/watch.ver" EMPTY_PID="$T/empty.pid" EMPTY_SEQ="$T/empty.seq" KEEP_FLAG="$T/keep" \
+VERIFY_PID="$T/verify.pid" FAKE_NOW=100 ALIVE_FILE="$T/alive" MARK_FILE="$T/mark" KEEP_LOG="$T/keep.log" \
+KILL_CMD="$T/kill" KILL_LOG="$T/kills" BLOCK_SCHEMA="$T/schema" SYSTEMCTL="$T/systemctl" KILLALL="$T/killall" UPTIME_FILE="$T/uptime" \
+EMPTY_DELAY_S=1 NAP=sleep WAIT_SAM=3 DRY_RUN=1 sh "$D/takeover.sh" watch >/dev/null 2>&1
+sleep 1.5
+check "async empty: cancelled by subsequent app event" "$(grep -c 'launch .*com.hearthng.launcher' "$T/luna.log")" "0"
 
 rm -rf "$T"
 [ "$fail" = 0 ] && echo "takeover.sh: all passed" || { echo "takeover.sh: FAILURES"; exit 1; }

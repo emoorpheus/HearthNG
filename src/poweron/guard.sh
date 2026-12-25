@@ -21,9 +21,21 @@ STOCK="${STOCK:-/etc/palm/bootd.json}"
 LOADED="${LOADED:-/tmp/launcher-poweron.loaded}"
 LAUNCHER_ID="${LAUNCHER_ID:-com.hearthng.launcher}"
 LAUNCHER="${LAUNCHER:-/media/developer/apps/usr/palm/applications/$LAUNCHER_ID}"
+APPS_DIR="${APPS_DIR:-$(dirname "$LAUNCHER")}"
+BOOT_WAIT="${BOOT_WAIT:-15}"
+case "$BOOT_WAIT" in ''|*[!0-9]*) BOOT_WAIT=15 ;; esac
+NAP="${NAP:-sleep}"
 LOG="${LOG:-/tmp/launcher-poweron.log}"
 
 log () { echo "$(date '+%H:%M:%S') poweron: $*" >> "$LOG"; }
+wait_for_apps_dir () {
+    _w=0
+    while [ ! -d "$APPS_DIR" ] && [ "$_w" -lt "$BOOT_WAIT" ]; do
+        $NAP 1
+        _w=$((_w + 1))
+    done
+    [ -d "$APPS_DIR" ]
+}
 sum () { md5sum "$1" 2>/dev/null | cut -d ' ' -f 1; }
 # the copy is one Hearth wrote: its sum is noted (two are noted while a change is being finished)
 ours () { [ -f "$OVERRIDE" ] && [ -s "$OVERRIDE" ] && grep -qx "$(sum "$OVERRIDE")" "$DIR/override.md5" 2>/dev/null; }
@@ -49,9 +61,15 @@ check () {
         leave; echo "not ours"; return 0
     fi
     if [ ! -f "$LAUNCHER/appinfo.json" ]; then
-        rm -f "$OVERRIDE"; leave
-        log "Hearth is not installed: the TV opens its last input again from the next start"
-        echo "removed: no launcher"; return 0
+        if ! wait_for_apps_dir; then
+            log "apps directory $APPS_DIR is not mounted yet: leaving configuration untouched"
+            echo "waiting: no apps dir"; return 0
+        fi
+        if [ ! -f "$LAUNCHER/appinfo.json" ]; then
+            rm -f "$OVERRIDE"; leave
+            log "Hearth is not installed: the TV opens its last input again from the next start"
+            echo "removed: no launcher"; return 0
+        fi
     fi
     if [ "$(sum "$STOCK")" != "$(cat "$DIR/stock.md5" 2>/dev/null)" ]; then
         rm -f "$OVERRIDE"; leave

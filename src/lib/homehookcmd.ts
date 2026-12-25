@@ -9,7 +9,7 @@
 // (guard.sh) starts it again if it stops. stop.sh is the emergency exit (run by hand over SSH).
 
 /** Bump when the scripts change: the launcher then rewrites the installed copy and restarts the watcher. */
-export const HOOK_VERSION = '18-ng8';
+export const HOOK_VERSION = '18-ng9';
 export const HOOK_DIR = '/media/developer/launcher-homehook';
 export const HOOK_LINK = '/var/lib/webosbrew/init.d/48-launcher-homehook';
 export const APP_QML = '/usr/palm/applications/com.webos.app.home/qml';
@@ -110,7 +110,7 @@ export interface InstallStep {
 // kill -9, not a polite stop: the watcher is busy listening and would only notice a polite stop much later.
 // The pattern also catches a watcher whose pid file is lost; its leading [l] stops it matching this command itself.
 // The guard goes first, so it cannot start the watcher again in between.
-const STOP_WATCHER = `gp="$(cat '${GUARD_PID_FILE}' 2>/dev/null)"; [ -n "$gp" ] && kill -9 "$gp" 2>/dev/null; pkill -9 -f '[l]auncher-homehook/guard.sh' 2>/dev/null; rm -f '${GUARD_PID_FILE}'; pid="$(cat '${PID_FILE}' 2>/dev/null)"; if [ -n "$pid" ]; then pkill -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; fi; pkill -9 -f '[l]auncher-homehook/watch.sh' 2>/dev/null; rm -f '${PID_FILE}'; true`;
+const STOP_WATCHER = `gp="$(cat '${GUARD_PID_FILE}' 2>/dev/null)"; [ -n "$gp" ] && kill -9 "$gp" 2>/dev/null; pkill -9 -f '[l]auncher-homehook/guard.sh' 2>/dev/null; rm -f '${GUARD_PID_FILE}'; pid="$(cat '${PID_FILE}' 2>/dev/null)"; case "$pid" in ''|*[!0-9]*) pid= ;; esac; if [ -n "$pid" ]; then awk -v p="$pid" '{sub(/^.*\\) /,""); if ($2==p) print FILENAME}' /proc/[0-9]*/stat 2>/dev/null | sed 's|^/proc/||;s|/stat$||' | while read -r c; do [ -n "$c" ] && kill -9 "$c" 2>/dev/null; done; kill -9 "$pid" 2>/dev/null; fi; pkill -9 -f '[l]auncher-homehook/watch.sh' 2>/dev/null; rm -f '${PID_FILE}'; true`;
 
 /** The install, in small steps (one piece of a file per call), so a failure says which step it was.
  *  The start-at-boot link is always added. The last step starts the watcher (and its guard). */

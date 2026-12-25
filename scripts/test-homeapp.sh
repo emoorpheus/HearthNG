@@ -61,5 +61,23 @@ check "the check stays" "$(linked)" "yes"
 reset
 check "run from the startup folder, it returns at once" "$(DIR="$T/dir" LINK="$T/init.d/46-launcher-homeapp" LAUNCHER="$T/launcher" LUNA_SEND="$T/luna.sh" NAP=true LOG="$T/log" sh "$S/guard.sh"; echo done)" "done"
 
+# parent apps directory missing (storage not mounted yet): wait and exit safely without uninstalling
+reset; echo com.hearthng.launcher > "$T/home"; echo com.webos.app.fullhome > "$T/dir/previous"
+check "missing parent apps dir: exits safely without uninstalling" "$(DIR="$T/dir" LINK="$T/init.d/46-launcher-homeapp" APPS_DIR="$T/missing-apps" LAUNCHER="$T/missing-apps/com.hearthng.launcher" LUNA_SEND="$T/luna.sh" NAP=true BOOT_WAIT=0 TRIES=3 LOG="$T/log" sh "$S/guard.sh" check)" "waiting"
+check "missing parent apps dir: setting untouched" "$(sets)" "0"
+check "missing parent apps dir: link kept" "$(linked)" "yes"
+check "missing parent apps dir: dir kept" "$([ -d "$T/dir" ] && echo yes || echo no)" "yes"
+
+# parent apps directory appears during wait and contains Hearth: stays installed
+reset; echo com.hearthng.launcher > "$T/home"
+cat > "$T/mount_nap" <<M
+#!/bin/sh
+mkdir -p "$T/delayed-apps/com.hearthng.launcher"
+echo '{}' > "$T/delayed-apps/com.hearthng.launcher/appinfo.json"
+M
+chmod +x "$T/mount_nap"
+check "delayed apps dir with Hearth: stays installed" "$(DIR="$T/dir" LINK="$T/init.d/46-launcher-homeapp" APPS_DIR="$T/delayed-apps" LAUNCHER="$T/delayed-apps/com.hearthng.launcher" LUNA_SEND="$T/luna.sh" NAP="$T/mount_nap" BOOT_WAIT=2 TRIES=3 LOG="$T/log" sh "$S/guard.sh" check)" "installed"
+check "delayed apps dir: link kept" "$(linked)" "yes"
+
 rm -rf "$T"
 exit $fail

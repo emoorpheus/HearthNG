@@ -44,7 +44,20 @@ TOAST_MS="${TOAST_MS:-2000}"
 case "$TOAST_MS" in ''|*[!0-9]*) TOAST_MS=2000 ;; esac
 
 uptime_now () { _up=; read -r _up _rest 2>/dev/null < "$UPTIME_FILE"; echo "${_up:-0}"; }
-log () { echo "$(uptime_now) guard: $*" >> "$LOG"; }
+_log_n=0
+rotate_log () {
+    [ -f "$LOG" ] || return 0
+    _rl_sz=$(wc -c < "$LOG" 2>/dev/null | tr -d ' \t\r\n')
+    case "$_rl_sz" in ''|*[!0-9]*) return 0 ;; esac
+    if [ "$_rl_sz" -gt 65536 ]; then
+        tail -n 200 "$LOG" > "$LOG.tmp.$$" 2>/dev/null && mv -f "$LOG.tmp.$$" "$LOG" 2>/dev/null
+    fi
+}
+log () {
+    if [ "$_log_n" -eq 0 ] || [ "$_log_n" -ge 50 ]; then _log_n=0; rotate_log; fi
+    _log_n=$((_log_n + 1))
+    echo "$(uptime_now) guard: $*" >> "$LOG"
+}
 thaw_home () { pkill -CONT -f "$HOME_PROC" 2>/dev/null; }
 alive () { p=$(cat "$1" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 # A notification: HearthNG's own (com.hearthng.toast, TOAST_MS ms, as in watch.sh), else the TV's.
@@ -123,7 +136,9 @@ while :; do
         fi
     elif ! alive "$PIDFILE"; then
         if confirmed dead; then
-            n=$(( $(cat "$RESTARTS" 2>/dev/null || echo 0) + 1 ))
+            _rn=$(cat "$RESTARTS" 2>/dev/null)
+            case "$_rn" in ''|*[!0-9]*) _rn=0 ;; esac
+            n=$((_rn + 1))
             if [ "$n" -gt "$MAX_RESTARTS" ]; then
                 thaw_home
                 log "the watcher has stopped again after $MAX_RESTARTS restarts since boot: LG Home unfrozen, exiting"
