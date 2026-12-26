@@ -1,5 +1,25 @@
 # Changelog
 
+## HearthNG 1.0.6 (based on Hearth 2.2.0)
+
+Full performance, memory, security, and bundle-size overhaul, plus WAM-safe idle auto-close for `com.hearthng.toast` (`1.0.1`) and faster cached SAM takeover (`v14`).
+
+- **Faster Startup & Boot (`takeover.sh` v14, `vite.config.ts`, `app.tsx`):**
+  - Cached the working SAM rescan method in `$DIR/method`, cutting cold-boot rescan from ~19 s (`sam_nudge` fallback) to ~1 s on cached `block` boots.
+  - Replaced synchronous `sleep` on empty foreground with cancelable async `empty_delayed`, added fast-path live bind-mount check before `stage()`, atomic `lock.d` locking with legacy file compat, `cmd_verify` foreground/active checks, `keepReady` flag support, watcher auto-restart on version bump, and BusyBox-safe `/proc` `kill_tree`.
+  - Fixed initial hidden-launch visibility handling so `TIER2_MS` fires at ~20 s instead of ~5 s, split CSS out to `assets/style.css` (modern-only conditional loader), added a byte-0 Chrome 53 `Object.getOwnPropertyDescriptors` polyfill, paused the 1 s poll while hidden, cleaned nested `rAF`/retry timers, cached `readBundled()`, deferred `noteLife()`, and gated Settings memos behind `settingsOpen`.
+- **Memory Leaks, Toast `1.0.1` & SSAP Hardening:**
+  - `com.hearthng.toast` `1.0.1`: transparent 15 s idle state without `PalmSystem.hide()` (which freezes WAM JS timers on webOS 10.3.0), reusing the same PID with zero focus steal on repeat toasts, auto-closing to 0 MB RSS after 15 s idle or immediately when `idle && document.hidden`.
+  - SSAP `service.js`: fixed `keeping()` early-release activity race, capped WebSocket buffers at 2 MB, fixed `sendText` stub, and deferred `evdev` fd close until active reads finish.
+  - Fixed media/icon/DOM leaks across `backgrounds.ts`, `bundledcopy.ts`, `monoicon.ts` (hash keys, 64-entry LRU, `pending`-safe `unsubMono`, 8 s timeout, zeroed canvases), `Tile.tsx`, `wallpaper.ts` (12 MP cap under WAM 96 MB budget, Chromium 38 `dataUrlToBlob`), `Wallpaper.tsx` (0 `.wallpaper__layer` GPU layers on `oled-bare`), `theme.ts`, `luna.ts`, `log.ts`, `logfile.ts` (64 KB cap), and `ExtraKeys.tsx`.
+- **Security, Shell Daemons & Compatibility:**
+  - Hardened theme ZIP extraction (`themecmd.ts`: path/control-char/32 MB listing check, pre-extract symlink check, `du -sk`, `cp -PR`), split strict-TLS `fetchTextStrict` for updates, quoted `tvinput.ts`/`bootguardsh.ts`/`homehook.ts` commands, added explicit `undoallcmd.ts` folder/init.d lists and `/proc/mounts` check, aborted `writeHomeSetting` on unreadable `defaultApps`, fixed `com.webos.applicationManager` URIs (`screensaver.sh`, `probemappercmd.ts`), added whitespace-tolerant JSON parsing, added `BOOT_WAIT=15` guard in `poweron/guard.sh` and `homeapp/guard.sh`, added `mount.cifs` check + comma-escaped BusyBox fallback in `netfolder.sh`, rotated helper logs (64 KB), and replaced `Object.values` in `exitkey.ts`.
+  - Stripped `.DS_Store` / `._*` in `scripts/package.sh`.
+- **Bundle Size, Fonts & Render Polish:**
+  - Externalized 19 helper assets into `helpers/` (loaded on demand via `helpertext.ts`), gated `PROBE_ENABLED` behind `__PROBE__` (default `false`), moved `citydata.ts` to lazy `data/cities.js`, and replaced `core-js-bundle` with a targeted 10 KB ES5 polyfill (`app.js` 861 KB -> 581 KB, −32.5%; `app.legacy.js` 1.29 MB -> 733 KB, −43.4%).
+  - Converted 12 clock fonts from WOFF1 to WOFF2 (−69 KB), switched `@font-face` rules to `font-display: swap` with Chrome 53 `font-weight: 400` fallbacks, removed non-composited CSS transitions, reset `transform`/`will-change` on `.oled-bare .wallpaper`, added pure-Preact `memo`, isolated `useClock` inside `Clock`, and moved OLED pixel shift to DOM refs on modern builds.
+  - Added Noto Sans Thai row to `THIRD_PARTY_NOTICES.md`.
+
 ## HearthNG 1.0.5 (based on Hearth 2.2.0)
 
 Selected improvements ported from Hearth 2.3.0, hardened SAM takeover, Settings UI polish, Restart TV action, and package/tooling cleanup.

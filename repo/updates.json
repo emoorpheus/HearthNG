@@ -2,16 +2,26 @@
   "format": 1,
   "versions": [
     {
+      "version": "1.0.6",
+      "date": "2026-12-26",
+      "summary": [
+        "Cache SAM rescan method in takeover v14 (cold boot rescan ~19 s -> ~1 s), async empty-foreground handling, and hardened shell daemons.",
+        "Toast 1.0.1: WAM-safe transparent 15 s idle auto-close to 0 MB RSS with instant repeat reuse and zero focus steal; fix SSAP activity race and media/icon leaks.",
+        "Split CSS out of JS, fix TIER2_MS (~20 s), Chrome 53/Chromium 38 compat, WOFF2 fonts, pure-Preact memo, and security hardening (ZIP, TLS, root shell, undoall).",
+        "Externalize 19 helpers, gate probe code, lazy-load cities, and trim legacy polyfills (app.js -32.5%, app.legacy.js -43.4%)."
+      ],
+      "ipkUrl": "https://github.com/emoorpheus/HearthNG/releases/download/v1.0.6/com.hearthng.launcher_1.0.6_all.ipk",
+      "sha256": "9d183910d953b24ab86f1c598dbde4430e96ffe8c55d5f4c420f10cf9ff0956f",
+      "size": 19306000
+    },
+    {
       "version": "1.0.5",
       "date": "2026-12-08",
       "summary": [
         "Port key Hearth 2.3.0 improvements: date formats, thermometer icons for weather high/low, per-line date/weather font, size and weight, built-in wallpaper opacity, and relaunch-burst focus fix.",
         "Harden SAM takeover (v13): foreground recovery, empty-screen guard, blockedAppList backup/restore, and lighter watchdog polling.",
         "Add Restart TV action, full-width Settings tab bar with edge peeks, drop unused legacy nature wallpapers (-2.6 MB), and fix local lang-scan/probemore."
-      ],
-      "ipkUrl": "https://github.com/emoorpheus/HearthNG/releases/download/v1.0.5/com.hearthng.launcher_1.0.5_all.ipk",
-      "sha256": "8c06c18b9843292119f8ac6fb41a957bcd5f7340a75ef3d224fbd993dc1de512",
-      "size": 19539044
+      ]
     },
     {
       "version": "1.0.4",
