@@ -3,8 +3,9 @@
 // Also generates src/config/helperstamps.ts so freshness checks do not need to load helper text.
 import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
-const root = new URL('../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../', import.meta.url));
 const OUT = join(root, 'public/helpers');
 const STAMPS = join(root, 'src/config/helperstamps.ts');
 

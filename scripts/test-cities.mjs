@@ -2,6 +2,7 @@
 // Italy and Thailand have 50, data well formed, public/data/cities.js loads into window.__hearthCities,
 // and loadCountries() handles success, deduplication, error and timeout cleanly.   Run: npm test
 import {build, buildSync} from 'esbuild';
+import {execFileSync} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
@@ -9,6 +10,7 @@ import vm from 'node:vm';
 const dir = fileURLToPath(new URL('../node_modules/', import.meta.url));
 const citiesEntry = fileURLToPath(new URL('../src/lib/cities.ts', import.meta.url));
 const citydataEntry = fileURLToPath(new URL('../src/lib/citydata.ts', import.meta.url));
+const genCitiesPath = fileURLToPath(new URL('./gen-cities.mjs', import.meta.url));
 const citiesJsPath = fileURLToPath(new URL('../public/data/cities.js', import.meta.url));
 
 await build({entryPoints: [citiesEntry], bundle: true, format: 'esm', outfile: dir + '.cache-cities-test.mjs', platform: 'node', logLevel: 'error'});
@@ -52,7 +54,8 @@ ok(india && india.cities.some((x) => x.name === 'Delhi' && x.detail === 'India')
 ok(india && india.cities.some((x) => x.name === 'Thiruvananthapuram' && x.detail === 'Kerala, India'), 'old preset kept with the same detail');
 ok(c.countries() === list, 'parsed once, then kept');
 
-// Generated public/data/cities.js check in a vm sandbox.
+// Generate and check public/data/cities.js in a vm sandbox.
+execFileSync(process.execPath, [genCitiesPath], {stdio: 'pipe'});
 ok(existsSync(citiesJsPath), 'public/data/cities.js exists');
 let generatedScript = '';
 if (existsSync(citiesJsPath)) {

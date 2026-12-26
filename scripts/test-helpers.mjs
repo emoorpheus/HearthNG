@@ -4,10 +4,12 @@ import {build} from 'esbuild';
 import {execFileSync} from 'node:child_process';
 import {existsSync, readFileSync, readdirSync, statSync, writeFileSync} from 'node:fs';
 import {join, relative} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
-const root = new URL('../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../', import.meta.url));
 const srcRoot = join(root, 'src');
 const helpersDir = join(root, 'public/helpers');
+const genHelpersPath = join(root, 'scripts/gen-helpers.mjs');
 
 const EXPECTED_HELPERS = [
 	['src/homehook/apply.sh', 'homehook/apply.sh'],
@@ -78,7 +80,8 @@ for (const file of walkTs(srcRoot)) {
 }
 eq(rawHits, [], 'no ?raw imports remain in src/ except global.css?raw in src/main.tsx');
 
-// 2. Every loadHelper(...) / loadHelpers({...}) relative path in src/ exists in public/helpers/ and matches its source (LF-normalized).
+// 2. Generate public/helpers/ and verify every loadHelper(...) / loadHelpers({...}) path in src/ matches its source (LF-normalized).
+execFileSync(process.execPath, [genHelpersPath], {stdio: 'pipe'});
 const srcByDst = new Map(EXPECTED_HELPERS.map(([src, dst]) => [dst, src]));
 const referenced = new Set();
 for (const file of walkTs(srcRoot)) {
@@ -105,7 +108,7 @@ eq(missingOrMismatched, [], 'every referenced helper exists in public/helpers/ a
 if (existsSync(helpersDir) && existsSync(join(root, 'scripts/gen-helpers.mjs'))) {
 	const stale = join(helpersDir, '__stale_helper_check__.tmp');
 	writeFileSync(stale, 'stale');
-	execFileSync('node', [join(root, 'scripts/gen-helpers.mjs')], {stdio: 'pipe'});
+	execFileSync(process.execPath, [genHelpersPath], {stdio: 'pipe'});
 	eq(existsSync(stale), false, 'gen-helpers.mjs removes stale files from public/helpers/');
 } else {
 	fail++;
